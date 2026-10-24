@@ -2554,13 +2554,11 @@ int32_t CGChat::OnChannelNotify(void* param, NETMESSAGE msgId, uint32_t time, CD
             type = CHAT_MSG_CHANNEL_NOTICE;
             ChatChannel* channel = zoneChannelID ? CGChat::GetChannelByChatChannelID(zoneChannelID) : GetChannelByName(channelName);
 
-            if (channel) {
-                if (channel->m_unkA0 || !suspended) {
-                    SStrCopy(text, "YOU_LEFT", sizeof(text));
-                    reset = 1;
-                } else {
-                    SStrCopy(text, "SUSPENDED", sizeof(text));
-                }
+            if (!channel || channel->m_unkA0 || !suspended) {
+                SStrCopy(text, "YOU_LEFT", sizeof(text));
+                reset = 1;
+            } else {
+                SStrCopy(text, "SUSPENDED", sizeof(text));
             }
 
             CGChat::LeftChannel(zoneChannelID, channelName);

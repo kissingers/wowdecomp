@@ -145,6 +145,13 @@ void WORLDTEXTSTRING::RecreateString() {
     shadow.y = 0.0f;
     DDCToNDC(s_shadowOffset.x, s_shadowOffset.y, &shadow.x, &shadow.y);
 
+    // CalculateNewColor supplies the raw DDC shadow offset to the wrapped-text
+    // measurement below.  On wide aspects the converted NDC offset can be
+    // smaller, leaving the text block one pixel short and clipping its last glyph.
+    if (shadow.x < s_shadowOffset.x) {
+        shadow.x = s_shadowOffset.x;
+    }
+
     float extent;
     GxuFontGetTextExtent(font, this->m_text, SStrLen(this->m_text), fontHeight, &extent, shadow.x, 1.0f, 0.0f, 0);
     float textHeight = GxuFontGetWrappedTextHeight(font, this->m_text, fontHeight, extent, shadow, 1.0f, 0.0f, 0);
