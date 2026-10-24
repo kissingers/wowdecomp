@@ -1229,16 +1229,26 @@ int32_t CM2Shared::InitializeSkinProfile() {
             memcpy(this->m_data->m_vertices.Data(), vertices, sizeof(M2Vertex) * this->m_skinData->m_vertices.m_count);
             delete[] vertices;
         } else {
-            this->m_flags |= 8;
 #if defined(WOWDECOMP_ARCH_64)
             uint32_t bytes = sizeof(M2Vertex) * this->m_skinData->m_vertices.m_count;
             M2Vertex* buffer = static_cast<M2Vertex*>(OsAllocNear(this->m_data, bytes));
+
+            if (!buffer) {
+                delete[] vertices;
+                SMemFree(this->m_skinSections, __FILE__, __LINE__, 0);
+                this->m_skinSections = nullptr;
+                this->m_effects = nullptr;
+                DebugLog("Failed to allocate near vertex buffer (%u bytes) for model: %s", bytes, this->m_fileName);
+                return 0;
+            }
+
             memcpy(buffer, vertices, bytes);
             delete[] vertices;
             this->m_data->m_vertices.Set(buffer);
 #else
             this->m_data->m_vertices.Set(vertices);
 #endif
+            this->m_flags |= 8;
         }
 
         this->m_data->m_vertices.m_count = this->m_skinData->m_vertices.m_count;
