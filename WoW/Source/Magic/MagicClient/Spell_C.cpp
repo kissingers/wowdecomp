@@ -8987,6 +8987,13 @@ void LaunchMissileVisual(const TSStackArray<WOWGUID>& hits, const TSStackArray<W
 
     TSStackArray<uint32_t> reflects(static_cast<uint32_t*>(alloca(sizeof(uint32_t) * count)), count, 0);
 
+    // Constructing without construction leaves the count at zero; the arrays are filled through
+    // m_data below, so it has to be restored here or CreateMissile sees an empty target list and
+    // deletes the missile before it is ever fired.
+    targets.m_count = count;
+    reasons.m_count = count;
+    reflects.m_count = count;
+
     uint32_t index = 0;
 
     if (!(data->m_castFlags & 0x400)) {
