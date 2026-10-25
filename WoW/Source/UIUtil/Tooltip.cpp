@@ -1595,8 +1595,20 @@ void CGTooltip::AddLine(const char* left, const char* right, const CImVector& le
 // OFFSET: 0x006206D0
 int32_t CGItemStatsSummary::Create(CGItem_C* item, int32_t level) {
     this->Create();
+
+    if (!item || !item->m_obj) {
+        return 0;
+    }
+
     WOWGUID none = WOWGUID();
     ItemStats_C* stats = g_itemDBCache.GetRecord(item->m_obj->m_entryID, none, nullptr, nullptr, false);
+
+    // The stats of an item that is still waiting for its CMSG_ITEM_QUERY_SINGLE answer are not in the cache yet,
+    // and this lookup passes no callback, so it comes back empty. Comparing such an item must simply show no
+    // delta instead of dereferencing the missing record.
+    if (!stats) {
+        return 0;
+    }
 
     if (stats->m_scalingStatValue) {
         this->FillOutScalingItem(stats, level);
@@ -4046,6 +4058,10 @@ int32_t SetTooltipUnitAura(CGTooltip* tooltip, ScriptAuraInfo* info) {
 // OFFSET: 0x006265C0
 int32_t CGItemStatsSummary::Create(const ItemStats_C* stats, const ItemLinkInfo* link, int32_t level) {
     this->Create();
+
+    if (!stats) {
+        return 0;
+    }
 
     if (stats->m_scalingStatValue) {
         this->FillOutScalingItem(stats, level);
@@ -6957,8 +6973,7 @@ int32_t CGItemStatsSummary::CreateFromTooltip(CGTooltip* tooltip) {
     CGItem_C* item = static_cast<CGItem_C*>(ClntObjMgrObjectPtr(tooltip->m_itemGuid, TYPE_ITEM, __FILE__, __LINE__));
 
     if (item) {
-        this->Create(item, tooltip->m_itemDisplayedLevel);
-        return 1;
+        return this->Create(item, tooltip->m_itemDisplayedLevel);
     }
 
     WOWGUID none = WOWGUID();
@@ -7091,6 +7106,10 @@ void TooltipCorpseCallback(int32_t id, const WOWGUID& guid, void* param, bool su
 // VERIFY: 746c613d manual
 // OFFSET: 0x00631590
 int32_t CGItemStatsSummary::GetItemComparison(CGTooltip* first, CGTooltip* second, CGItemStatsSummary* result) {
+    if (!first || !second || !result) {
+        return 0;
+    }
+
     struct ComparisonEntry {
         CGItemStatsSummary m_summary;
         int32_t m_itemIds[2];

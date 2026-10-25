@@ -1761,7 +1761,7 @@ void CGItem_C::PostInitWithStats() {
         ItemStats_C* stats = g_itemDBCache.GetRecord(this->m_obj->m_entryID, none, nullptr, nullptr, false);
         CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
 
-        if (stats->m_stackable <= 1) {
+        if (!stats || stats->m_stackable <= 1) {
             CGGameUI::UnlockItem(this->m_obj->m_guid);
         } else if (player) {
             player->m_bag.UnlockItemsOfType(this->m_obj->m_entryID, 0);
@@ -1783,11 +1783,11 @@ void CGItem_C::PostInitWithStats() {
         CGQuestLog::UpdateQuestItem(this->m_obj->m_entryID);
         CGContainerInfo::UpdateItem(this->m_obj->m_guid);
 
-        if ((stats->m_flags[0] & ITEM_FLAG_ITEM_PURCHASE_RECORD) && !this->m_itemPurchaseData && !(this->m_itemFlags & 4)) {
+        if (stats && (stats->m_flags[0] & ITEM_FLAG_ITEM_PURCHASE_RECORD) && !this->m_itemPurchaseData && !(this->m_itemFlags & 4)) {
             this->RequestItemPurchaseData();
         }
 
-        if (CGActionBar::GetMultiCastSlotMaskForTotemCategory(stats->m_totemCategory)) {
+        if (stats && CGActionBar::GetMultiCastSlotMaskForTotemCategory(stats->m_totemCategory)) {
             CGActionBar::UpdateMultiCastBar();
         }
     }

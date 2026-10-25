@@ -591,8 +591,6 @@ static int32_t Script_GetAbandonQuestItems(lua_State* L) {
         }
     }
 
-    uint32_t total = count;
-
     for (int32_t i = 0; i < CGQuestLog::m_numQuest; i++) {
         if (!count) {
             return 0;
@@ -624,15 +622,13 @@ static int32_t Script_GetAbandonQuestItems(lua_State* L) {
                 count--;
             }
         }
-
-        total = count;
     }
 
     if (!count) {
         return 0;
     }
 
-    bool first = true;
+    uint32_t shown = 0;
 
     for (uint32_t k = 0; k < 11; k++) {
         if (!items[k]) {
@@ -641,17 +637,27 @@ static int32_t Script_GetAbandonQuestItems(lua_State* L) {
 
         ItemStats_C* stats = g_itemDBCache.GetRecord(items[k], none, nullptr, nullptr, false);
 
-        if (first) {
-            first = false;
-        } else {
+        // An item whose stats have not arrived has no name to put in the list, so it is left out rather than
+        // pushed as an empty entry that would leave a dangling separator.
+        if (!stats || !stats->m_name[0]) {
+            continue;
+        }
+
+        if (shown++) {
             lua_pushstring(L, ", ");
         }
 
         lua_pushstring(L, stats->m_name[0]);
     }
 
-    if (total > 1) {
-        lua_concat(L, 2 * total - 1);
+    // Every counted item may still have been skipped above, and the caller expects one value.
+    if (!shown) {
+        lua_pushstring(L, "");
+        return 1;
+    }
+
+    if (shown > 1) {
+        lua_concat(L, 2 * shown - 1);
     }
 
     return 1;

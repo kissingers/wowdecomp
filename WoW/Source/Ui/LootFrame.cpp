@@ -457,6 +457,12 @@ void CGLootInfo::DoAutoLoot(int32_t a1) {
 
         ItemStats_C* stats = g_itemDBCache.GetRecord(slot.m_itemID, CGLootInfo::m_lootObj, nullptr, nullptr, false);
 
+        // An item whose stats are not in the cache yet cannot be checked for bind-on-pickup, so leave it in the
+        // loot window instead of taking it unseen. This is the same policy LootSlot applies to a missing record.
+        if (!stats) {
+            continue;
+        }
+
         if (stats->m_bonding != 1 || stats->m_quality < 2 || (stats->m_flags[0] & 0x800) || slotType == 4) {
             SI2::PlayItemSound(ITEMSOUND_PICKUP, stats->m_displayId);
             CGPlayer_C::AutoStoreLootItem(slot.m_slot);
@@ -580,7 +586,7 @@ void CGLootInfo::ConfirmLootSlot(uint32_t slot) {
     }
 
     ItemStats_C* stats = g_itemDBCache.GetRecord(CGLootInfo::m_slots[slot].m_itemID, CGLootInfo::m_lootObj, nullptr, nullptr, false);
-    SI2::PlayItemSound(ITEMSOUND_PICKUP, stats->m_displayId);
+    SI2::PlayItemSound(ITEMSOUND_PICKUP, stats ? stats->m_displayId : 0);
     CGPlayer_C::AutoStoreLootItem(CGLootInfo::m_slots[slot].m_slot);
     s_bindConfirmSlot = -1;
 }
