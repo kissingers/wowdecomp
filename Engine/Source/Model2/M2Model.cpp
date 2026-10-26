@@ -1862,6 +1862,12 @@ C3Vector CM2Model::GetAttachmentPivot(uint32_t id) {
     M2Data* data = this->m_shared->m_data;
     uint32_t index = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xFFFFFFFF;
 
+    // MODIFIED: an id the attachment table does not have left index at 0xFFFFFFFF, which the original used to
+    // index m_attachments. There is no pivot for an attachment that is not there.
+    if (index >= data->m_attachments.m_count) {
+        return C3Vector(0.0f, 0.0f, 0.0f);
+    }
+
     return data->m_attachments[index].m_position;
 }
 
@@ -2423,9 +2429,9 @@ void CM2Model::AnimateST() {
             visible = 1;
 
             if (lightData->m_type == 1) {
-                light->m_light.SetPosition(lightData->m_position * this->m_boneMatrices[lightData->m_bone] * this->m_scene->m_viewInv);
+                light->m_light.SetPosition(lightData->m_position * this->BoneMatrixOrRoot(lightData->m_bone) * this->m_scene->m_viewInv);
             } else {
-                C44Matrix& boneMatrix = this->m_boneMatrices[lightData->m_bone];
+                const C44Matrix& boneMatrix = this->BoneMatrixOrRoot(lightData->m_bone);
                 float x = -boneMatrix.c0;
                 float y = -boneMatrix.c1;
                 float z = -boneMatrix.c2;
@@ -2490,7 +2496,7 @@ void CM2Model::AnimateST() {
             emitter->SetTexSlot(ribbon->m_textureSlotTrack.m_currentValue);
         }
 
-        C44Matrix transform = this->m_boneMatrices[ribbonData->m_boneIndex];
+        C44Matrix transform = this->BoneMatrixOrRoot(ribbonData->m_boneIndex);
         transform.Translate(ribbonData->m_position);
         transform *= this->m_scene->m_viewInv;
 
@@ -2648,6 +2654,7 @@ int32_t CM2Model::GetRegionBounds(M2SkinSection* section, CAaBox& box, C44Matrix
     C44Matrix transform;
     uint32_t weights = 0;
     uint32_t indices = 0;
+    const uint32_t boneCount = M2ModelBoneCount(this);
     C3Vector positions[4];
     C2Vector texCoords[4];
 
@@ -2662,9 +2669,9 @@ int32_t CM2Model::GetRegionBounds(M2SkinSection* section, CAaBox& box, C44Matrix
             indices = *reinterpret_cast<uint32_t*>(&vertex->m_indices);
 
             if (CM2Cache::s_processorFeatures & 4) {
-                M2BlendBoneMatricesSSE(this->m_boneMatrices, vertex->m_weights, vertex->m_indices, &transform);
+                M2BlendBoneMatricesSSE(this->m_boneMatrices, boneCount, vertex->m_weights, vertex->m_indices, &transform);
             } else {
-                M2BlendBoneMatrices(this->m_boneMatrices, vertex->m_weights, vertex->m_indices, &transform);
+                M2BlendBoneMatrices(this->m_boneMatrices, boneCount, vertex->m_weights, vertex->m_indices, &transform);
             }
 
             transform *= this->m_scene->m_viewInv;
@@ -2861,32 +2868,63 @@ void CM2Model::RenderBatchShadowMap(int32_t untextured, M2Batch* batch, const CM
         }
 
         if (total > 1 || !prevSection || section->m_boneComboIndex != prevSection->m_boneComboIndex) {
-            float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + 31 * 4;
+            // MODIFIED: third copy of the palette write, and the same bound as the other two -- see
+            // M2_MAX_PALETTE_REGISTERS in Model2/Types.h. The instance count is cut before the write so the
+            // drawn batch is the set of instances whose palette was actually uploaded.
+            const uint32_t bonesPerInstance = 3 * section->m_boneCount;
+
+            if (bonesPerInstance) {
+                const uint32_t fitted = M2_MAX_PALETTE_REGISTERS / bonesPerInstance;
+
+                if (fitted < instances) {
+                    instances = fitted;
+                }
+            }
+
+            if (!instances) {
+                break;
+            }
+
+            float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + M2_PALETTE_FIRST_REGISTER * 4;
             uint32_t registers = 0;
+            const uint32_t comboCount = this->m_shared->m_data->m_boneCombos.m_count;
 
             for (uint32_t n = 0; n < instances; n++) {
                 CM2Model* model = list.m_batches[done + index + n].m_model;
 
-                for (uint32_t i = 0; i < section->m_boneCount; i++) {
-                    const C44Matrix& bone = model->m_boneMatrices[this->m_shared->m_data->m_boneCombos[i + section->m_boneComboIndex]];
-                    constants[0] = bone.a0;
-                    constants[1] = bone.b0;
-                    constants[2] = bone.c0;
-                    constants[3] = bone.d0;
-                    constants[4] = bone.a1;
-                    constants[5] = bone.b1;
-                    constants[6] = bone.c1;
-                    constants[7] = bone.d1;
-                    constants[8] = bone.a2;
-                    constants[9] = bone.b2;
-                    constants[10] = bone.c2;
-                    constants[11] = bone.d2;
+                for (uint32_t i = 0; i < section->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
+                    const uint32_t combo = i + section->m_boneComboIndex;
+
+                    if (combo >= comboCount) {
+                        break;
+                    }
+
+                    const C44Matrix* bone = model->BoneMatrixSafe(this->m_shared->m_data->m_boneCombos[combo]);
+
+                    if (!bone) {
+                        break;
+                    }
+
+                    constants[0] = bone->a0;
+                    constants[1] = bone->b0;
+                    constants[2] = bone->c0;
+                    constants[3] = bone->d0;
+                    constants[4] = bone->a1;
+                    constants[5] = bone->b1;
+                    constants[6] = bone->c1;
+                    constants[7] = bone->d1;
+                    constants[8] = bone->a2;
+                    constants[9] = bone->b2;
+                    constants[10] = bone->c2;
+                    constants[11] = bone->d2;
                     constants += 12;
-                    registers++;
+                    registers += 3;
                 }
             }
 
-            g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, 31, 3 * registers);
+            if (registers) {
+                g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, M2_PALETTE_FIRST_REGISTER, registers);
+            }
         }
 
         if (!prevSection || section->m_boneInfluences != prevSection->m_boneInfluences) {
@@ -2949,6 +2987,7 @@ void CM2Model::TransformVerticesNoUVSelect_cpp(const CM2Model* model, const M2Sk
     uint32_t weights = 0;
     uint32_t indices = 0;
     const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
     M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
     M2Vertex* end = vertex + section->m_vertexCount;
 
@@ -2957,7 +2996,9 @@ void CM2Model::TransformVerticesNoUVSelect_cpp(const CM2Model* model, const M2Sk
             weights = *reinterpret_cast<uint32_t*>(&vertex->m_weights);
             indices = *reinterpret_cast<uint32_t*>(&vertex->m_indices);
 
-            const C44Matrix& bone = bones[vertex->m_indices.b[0]];
+            // MODIFIED: every index below comes out of the skin file, so each is bounded by the model's bone
+            // count before it reaches the array. See M2ClampBoneIndex.
+            const C44Matrix& bone = bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)];
             float weight = vertex->m_weights.b[0] * 0.0039215689f;
             matrix.a0 = bone.a0 * weight;
             matrix.a1 = bone.a1 * weight;
@@ -2973,7 +3014,7 @@ void CM2Model::TransformVerticesNoUVSelect_cpp(const CM2Model* model, const M2Sk
             matrix.d2 = bone.d2 * weight;
 
             for (uint32_t k = 1; k < 4 && vertex->m_weights.b[k]; k++) {
-                const C44Matrix& next = bones[vertex->m_indices.b[k]];
+                const C44Matrix& next = bones[M2ClampBoneIndex(vertex->m_indices.b[k], boneCount)];
                 weight = vertex->m_weights.b[k] * 0.0039215689f;
                 matrix.a0 += next.a0 * weight;
                 matrix.a1 += next.a1 * weight;
@@ -3006,6 +3047,7 @@ void CM2Model::TransformVertices_cpp(CM2Model* model, M2SkinSection* section, ui
     uint32_t weights = 0;
     uint32_t indices = 0;
     const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
     M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
     M2Vertex* end = vertex + section->m_vertexCount;
     float* out = reinterpret_cast<float*>(vertices);
@@ -3015,7 +3057,8 @@ void CM2Model::TransformVertices_cpp(CM2Model* model, M2SkinSection* section, ui
             weights = *reinterpret_cast<uint32_t*>(&vertex->m_weights);
             indices = *reinterpret_cast<uint32_t*>(&vertex->m_indices);
 
-            const C44Matrix& bone = bones[vertex->m_indices.b[0]];
+            // MODIFIED: bounded before it reaches the array; see M2ClampBoneIndex.
+            const C44Matrix& bone = bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)];
             float weight = vertex->m_weights.b[0] * 0.0039215689f;
             matrix.a0 = bone.a0 * weight;
             matrix.a1 = bone.a1 * weight;
@@ -3031,7 +3074,7 @@ void CM2Model::TransformVertices_cpp(CM2Model* model, M2SkinSection* section, ui
             matrix.d2 = bone.d2 * weight;
 
             for (uint32_t k = 1; k < 4 && vertex->m_weights.b[k]; k++) {
-                const C44Matrix& next = bones[vertex->m_indices.b[k]];
+                const C44Matrix& next = bones[M2ClampBoneIndex(vertex->m_indices.b[k], boneCount)];
                 weight = vertex->m_weights.b[k] * 0.0039215689f;
                 matrix.a0 += next.a0 * weight;
                 matrix.a1 += next.a1 * weight;
@@ -3064,12 +3107,14 @@ void CM2Model::TransformVertices_cpp(CM2Model* model, M2SkinSection* section, ui
 // OFFSET: 0x0082A4E0
 void CM2Model::TransformVerticesOneBone_cpp(CM2Model* model, M2SkinSection* section, uint8_t* vertices, int32_t texCoord) {
     const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
     M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
     M2Vertex* end = vertex + section->m_vertexCount;
     float* out = reinterpret_cast<float*>(vertices);
 
     for (; vertex < end; vertex++, out += 8) {
-        const C44Matrix& bone = bones[vertex->m_indices.b[0]];
+        // MODIFIED: bounded before it reaches the array; see M2ClampBoneIndex.
+        const C44Matrix& bone = bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)];
         out[0] = bone.c0 * vertex->m_position.z + vertex->m_position.y * bone.b0 + vertex->m_position.x * bone.a0 + bone.d0;
         out[1] = vertex->m_position.x * bone.a1 + vertex->m_position.y * bone.b1 + bone.c1 * vertex->m_position.z + bone.d1;
         out[2] = vertex->m_position.x * bone.a2 + vertex->m_position.y * bone.b2 + bone.c2 * vertex->m_position.z + bone.d2;
@@ -3092,6 +3137,7 @@ void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, ui
     uint32_t weights = 0;
     uint32_t indices = 0;
     const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
     M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
     M2Vertex* end = vertex + section->m_vertexCount;
     float* out = reinterpret_cast<float*>(vertices);
@@ -3105,8 +3151,9 @@ void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, ui
             weights = static_cast<uint32_t>(vertex->m_weights);
             indices = static_cast<uint32_t>(vertex->m_indices);
 
+            // MODIFIED: each index is bounded before it reaches the array; see M2ClampBoneIndex.
             __m128 weight = _mm_set1_ps(vertex->m_weights[0] * 0.0039215689f);
-            const float* bone = reinterpret_cast<const float*>(&bones[vertex->m_indices[0]]);
+            const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices[0], boneCount)]);
             row0 = _mm_mul_ps(_mm_load_ps(&bone[0]), weight);
             row1 = _mm_mul_ps(_mm_load_ps(&bone[4]), weight);
             row2 = _mm_mul_ps(_mm_load_ps(&bone[8]), weight);
@@ -3114,7 +3161,7 @@ void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, ui
 
             for (uint32_t i = 1; i < 4 && vertex->m_weights[i]; i++) {
                 weight = _mm_set1_ps(vertex->m_weights[i] * 0.0039215689f);
-                bone = reinterpret_cast<const float*>(&bones[vertex->m_indices[i]]);
+                bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices[i], boneCount)]);
                 row0 = _mm_add_ps(row0, _mm_mul_ps(_mm_load_ps(&bone[0]), weight));
                 row1 = _mm_add_ps(row1, _mm_mul_ps(_mm_load_ps(&bone[4]), weight));
                 row2 = _mm_add_ps(row2, _mm_mul_ps(_mm_load_ps(&bone[8]), weight));
@@ -3142,12 +3189,14 @@ void CM2Model::TransformVerticesOneBone_sse(CM2Model* model, M2SkinSection* sect
     }
 
     const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
     M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
     M2Vertex* end = vertex + section->m_vertexCount;
     float* out = reinterpret_cast<float*>(vertices);
 
     for (; vertex < end; vertex++, out += 8) {
-        const float* bone = reinterpret_cast<const float*>(&bones[vertex->m_indices.b[0]]);
+        // MODIFIED: bounded before it reaches the array; see M2ClampBoneIndex.
+        const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)]);
         __m128 row0 = _mm_load_ps(&bone[0]);
         __m128 row1 = _mm_load_ps(&bone[4]);
         __m128 row2 = _mm_load_ps(&bone[8]);
@@ -4290,7 +4339,7 @@ void CM2Model::AnimateParticlesMT() {
 
         if (count > 1 || (count == 1 && particleData->m_visibilityTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             uint8_t visible = 1;
-            M2AnimateTrack<uint8_t, uint8_t>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_visibilityTrack, particle->m_visibilityTrack, visible);
+            M2AnimateTrack<uint8_t, uint8_t>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_visibilityTrack, particle->m_visibilityTrack, visible);
         }
 
         particle->m_emitting = particle->m_visibilityTrack.m_currentValue && (emitter->m_flags & 2);
@@ -4303,52 +4352,52 @@ void CM2Model::AnimateParticlesMT() {
 
         if (particleData->m_speedTrack.m_sequenceTimes.m_count > 1 || (particleData->m_speedTrack.m_sequenceTimes.m_count == 1 && particleData->m_speedTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_speedTrack, particle->m_speedTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_speedTrack, particle->m_speedTrack, value);
         }
 
         if (particleData->m_variationTrack.m_sequenceTimes.m_count > 1 || (particleData->m_variationTrack.m_sequenceTimes.m_count == 1 && particleData->m_variationTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_variationTrack, particle->m_variationTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_variationTrack, particle->m_variationTrack, value);
         }
 
         if (particleData->m_latitudeTrack.m_sequenceTimes.m_count > 1 || (particleData->m_latitudeTrack.m_sequenceTimes.m_count == 1 && particleData->m_latitudeTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_latitudeTrack, particle->m_latitudeTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_latitudeTrack, particle->m_latitudeTrack, value);
         }
 
         if (particleData->m_longitudeTrack.m_sequenceTimes.m_count > 1 || (particleData->m_longitudeTrack.m_sequenceTimes.m_count == 1 && particleData->m_longitudeTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_longitudeTrack, particle->m_longitudeTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_longitudeTrack, particle->m_longitudeTrack, value);
         }
 
         if (particleData->m_gravityTrack.m_sequenceTimes.m_count > 1 || (particleData->m_gravityTrack.m_sequenceTimes.m_count == 1 && particleData->m_gravityTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_gravityTrack, particle->m_gravityTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_gravityTrack, particle->m_gravityTrack, value);
         }
 
         if (particleData->m_lifeTrack.m_sequenceTimes.m_count > 1 || (particleData->m_lifeTrack.m_sequenceTimes.m_count == 1 && particleData->m_lifeTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_lifeTrack, particle->m_lifeTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_lifeTrack, particle->m_lifeTrack, value);
         }
 
         if (particleData->m_emissionRateTrack.m_sequenceTimes.m_count > 1 || (particleData->m_emissionRateTrack.m_sequenceTimes.m_count == 1 && particleData->m_emissionRateTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_emissionRateTrack, particle->m_emissionRateTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_emissionRateTrack, particle->m_emissionRateTrack, value);
         }
 
         if (particleData->m_widthTrack.m_sequenceTimes.m_count > 1 || (particleData->m_widthTrack.m_sequenceTimes.m_count == 1 && particleData->m_widthTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_widthTrack, particle->m_widthTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_widthTrack, particle->m_widthTrack, value);
         }
 
         if (particleData->m_lengthTrack.m_sequenceTimes.m_count > 1 || (particleData->m_lengthTrack.m_sequenceTimes.m_count == 1 && particleData->m_lengthTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_lengthTrack, particle->m_lengthTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_lengthTrack, particle->m_lengthTrack, value);
         }
 
         if (particleData->m_zsourceTrack.m_sequenceTimes.m_count > 1 || (particleData->m_zsourceTrack.m_sequenceTimes.m_count == 1 && particleData->m_zsourceTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float value = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[particleData->m_boneIndex], particleData->m_zsourceTrack, particle->m_zsourceTrack, value);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(particleData->m_boneIndex), particleData->m_zsourceTrack, particle->m_zsourceTrack, value);
         }
     }
 }
@@ -4748,7 +4797,7 @@ void CM2Model::AnimateAttachmentsMT() {
 
         if (count > 1 || (count == 1 && attachment->m_animateAttached.m_sequenceTimes[0].m_count > this->m_uint90)) {
             uint8_t visible = 1;
-            M2AnimateTrack<uint8_t, uint8_t>(this, &this->m_bones[attachment->m_bone], attachment->m_animateAttached, this->m_attachments[i], visible);
+            M2AnimateTrack<uint8_t, uint8_t>(this, this->BoneOrRoot(attachment->m_bone), attachment->m_animateAttached, this->m_attachments[i], visible);
         }
 
         data = this->m_shared->m_data;
@@ -4769,7 +4818,7 @@ void CM2Model::AnimateAttachmentsMT() {
             }
 
             M2Attachment* attachment = &this->m_shared->m_data->m_attachments[child->m_attachmentIndex];
-            matrix = this->m_boneMatrices[attachment->m_bone];
+            matrix = this->BoneMatrixOrRoot(attachment->m_bone);
             matrix.Translate(attachment->m_position);
         }
 
@@ -5180,10 +5229,12 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
         if (parentIndex == 0xFFFF) {
             parentMatrix = &this->m_matrixF4;
         } else {
-            parentMatrix = &this->m_boneMatrices[parentIndex];
+            // MODIFIED: the parent index is a uint16_t out of the bone table and was used to index
+            // m_boneMatrices unguarded; an index past the bone list now resolves to the root bone.
+            parentMatrix = &this->BoneMatrixOrRoot(parentIndex);
 
             if (boneFlags & 7) {
-                parentTransform = this->m_boneMatrices[parentIndex];
+                parentTransform = *parentMatrix;
                 parentMatrix = &parentTransform;
                 C3Vector pivot = boneData->m_pivot * parentTransform;
                 C3Vector& rowA = *reinterpret_cast<C3Vector*>(&parentTransform.a0);
@@ -5474,7 +5525,7 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
         if (light->m_enabled) {
             if (lightData->m_visibility.m_sequenceTimes.m_count) {
                 uint8_t visible = 1;
-                M2AnimateTrack<uint8_t, uint8_t>(this, &this->m_bones[lightData->m_bone], lightData->m_visibility, light->m_visibilityTrack, visible);
+                M2AnimateTrack<uint8_t, uint8_t>(this, this->BoneOrRoot(lightData->m_bone), lightData->m_visibility, light->m_visibilityTrack, visible);
             }
         }
 
@@ -5486,14 +5537,14 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
 
         if (count > 1 || (count == 1 && lightData->m_ambientIntensity.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float zero = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[lightData->m_bone], lightData->m_ambientIntensity, light->m_ambientIntensityTrack, zero);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(lightData->m_bone), lightData->m_ambientIntensity, light->m_ambientIntensityTrack, zero);
         }
 
         count = lightData->m_ambientColor.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && lightData->m_ambientColor.m_sequenceTimes[0].m_count > this->m_uint90)) {
             C3Vector zero(0.0f, 0.0f, 0.0f);
-            M2AnimateTrack<C3Vector, C3Vector>(this, &this->m_bones[lightData->m_bone], lightData->m_ambientColor, light->m_ambientColorTrack, zero);
+            M2AnimateTrack<C3Vector, C3Vector>(this, this->BoneOrRoot(lightData->m_bone), lightData->m_ambientColor, light->m_ambientColorTrack, zero);
             float intensity = light->m_ambientIntensityTrack.m_currentValue * this->m_effectiveAlpha;
             light->m_light.m_ambColor.x = light->m_ambientColorTrack.m_currentValue.x * intensity;
             light->m_light.m_ambColor.y = light->m_ambientColorTrack.m_currentValue.y * intensity;
@@ -5504,14 +5555,14 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
 
         if (count > 1 || (count == 1 && lightData->m_diffuseIntensity.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float zero = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[lightData->m_bone], lightData->m_diffuseIntensity, light->m_diffuseIntensityTrack, zero);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(lightData->m_bone), lightData->m_diffuseIntensity, light->m_diffuseIntensityTrack, zero);
         }
 
         count = lightData->m_diffuseColor.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && lightData->m_diffuseColor.m_sequenceTimes[0].m_count > this->m_uint90)) {
             C3Vector zero(0.0f, 0.0f, 0.0f);
-            M2AnimateTrack<C3Vector, C3Vector>(this, &this->m_bones[lightData->m_bone], lightData->m_diffuseColor, light->m_diffuseColorTrack, zero);
+            M2AnimateTrack<C3Vector, C3Vector>(this, this->BoneOrRoot(lightData->m_bone), lightData->m_diffuseColor, light->m_diffuseColorTrack, zero);
             float intensity = light->m_diffuseIntensityTrack.m_currentValue * this->m_effectiveAlpha;
             light->m_light.m_dirColor.x = intensity * light->m_diffuseColorTrack.m_currentValue.x;
             light->m_light.m_dirColor.y = light->m_diffuseColorTrack.m_currentValue.y * intensity;
@@ -5551,42 +5602,42 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
 
         if (count > 1 || (count == 1 && ribbonData->m_visibilityTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             uint8_t visible = 1;
-            M2AnimateTrack<uint8_t, uint8_t>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_visibilityTrack, ribbon->m_visibilityTrack, visible);
+            M2AnimateTrack<uint8_t, uint8_t>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_visibilityTrack, ribbon->m_visibilityTrack, visible);
         }
 
         count = ribbonData->m_colorTrack.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && ribbonData->m_colorTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             C3Vector zero(0.0f, 0.0f, 0.0f);
-            M2AnimateTrack<C3Vector, C3Vector>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_colorTrack, ribbon->m_colorTrack, zero);
+            M2AnimateTrack<C3Vector, C3Vector>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_colorTrack, ribbon->m_colorTrack, zero);
         }
 
         count = ribbonData->m_alphaTrack.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && ribbonData->m_alphaTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float one = 1.0f;
-            M2AnimateTrack<fixed16, float>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_alphaTrack, ribbon->m_alphaTrack, one);
+            M2AnimateTrack<fixed16, float>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_alphaTrack, ribbon->m_alphaTrack, one);
         }
 
         count = ribbonData->m_heightAboveTrack.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && ribbonData->m_heightAboveTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float zero = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_heightAboveTrack, ribbon->m_heightAboveTrack, zero);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_heightAboveTrack, ribbon->m_heightAboveTrack, zero);
         }
 
         count = ribbonData->m_heightBelowTrack.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && ribbonData->m_heightBelowTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             float zero = 0.0f;
-            M2AnimateTrack<float, float>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_heightBelowTrack, ribbon->m_heightBelowTrack, zero);
+            M2AnimateTrack<float, float>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_heightBelowTrack, ribbon->m_heightBelowTrack, zero);
         }
 
         count = ribbonData->m_textureSlotTrack.m_sequenceTimes.m_count;
 
         if (count > 1 || (count == 1 && ribbonData->m_textureSlotTrack.m_sequenceTimes[0].m_count > this->m_uint90)) {
             uint16_t zero = 0;
-            M2AnimateTrack<uint16_t, uint16_t>(this, &this->m_bones[ribbonData->m_boneIndex], ribbonData->m_textureSlotTrack, ribbon->m_textureSlotTrack, zero);
+            M2AnimateTrack<uint16_t, uint16_t>(this, this->BoneOrRoot(ribbonData->m_boneIndex), ribbonData->m_textureSlotTrack, ribbon->m_textureSlotTrack, zero);
         }
     }
 
@@ -5707,7 +5758,7 @@ void CM2Model::AnimateParticleST(float deltaTime, uint32_t index) {
         return;
     }
 
-    C44Matrix transform = this->m_boneMatrices[particleData->m_boneIndex];
+    C44Matrix transform = this->BoneMatrixOrRoot(particleData->m_boneIndex);
     transform.Translate(particleData->m_position);
     transform *= this->m_scene->m_viewInv;
 
@@ -5769,7 +5820,7 @@ void CM2Model::Animate() {
 
         if ((parent->m_fFlags & 1) && parent->m_frameStamp == scene->m_frameStamp && this->m_attachmentIndex != 0xFFFF) {
             M2Attachment* attachment = &parent->m_shared->m_data->m_attachments[this->m_attachmentIndex];
-            matrix = parent->m_boneMatrices[attachment->m_bone];
+            matrix = parent->BoneMatrixOrRoot(attachment->m_bone);
             C3Vector position = attachment->m_position;
             matrix.Translate(position);
             transform = &matrix;
@@ -5835,18 +5886,25 @@ uint32_t CM2Model::ProcessEventCallbacks(uint32_t boneIndex, uint32_t sequenceIn
         }
 
         if (boneIndex) {
-            uint16_t parentIndex = data->m_bones[event->m_bone].m_parentIndex;
+            // MODIFIED: the event's bone index and the parent chain it walks both come out of the file. The
+            // walk now stops at the end of the bone list, and a chain longer than the bone list (a cycle the
+            // file should not contain) counts as not-an-ancestor instead of walking forever.
+            const uint32_t boneCount = data->m_bones.m_count;
+            uint16_t parentIndex = event->m_bone < boneCount ? data->m_bones[event->m_bone].m_parentIndex : 0xFFFF;
 
             if (parentIndex != 0xFFFF && parentIndex != boneIndex) {
-                while (parentIndex != 0xFFFF) {
+                int32_t ancestor = 0;
+
+                for (uint32_t depth = 0; depth < boneCount && parentIndex != 0xFFFF && parentIndex < boneCount; depth++) {
                     parentIndex = data->m_bones[parentIndex].m_parentIndex;
 
                     if (parentIndex == boneIndex) {
+                        ancestor = 1;
                         break;
                     }
                 }
 
-                if (parentIndex == 0xFFFF) {
+                if (!ancestor) {
                     continue;
                 }
             }
@@ -5867,13 +5925,13 @@ uint32_t CM2Model::ProcessEventCallbacks(uint32_t boneIndex, uint32_t sequenceIn
 
                     this->Animate();
 
-                    C3Vector position = event->m_position * this->m_boneMatrices[event->m_bone] * this->m_scene->m_viewInv;
+                    C3Vector position = event->m_position * this->BoneMatrixOrRoot(event->m_bone) * this->m_scene->m_viewInv;
 
                     if (CM2Model::s_sequenceCallbacks.Count() < 0x10000) {
                         M2ModelCallback* entry = CM2Model::s_sequenceCallbacks.New();
 
                         if (entry) {
-                            entry->m_boneId = data->m_bones[event->m_bone].m_boneId;
+                            entry->m_boneId = data->m_bones[event->m_bone < data->m_bones.m_count ? event->m_bone : 0].m_boneId;
                             entry->m_callback = this->m_eventCallback;
                             entry->m_value = event->m_data;
                             entry->m_id = event->m_eventId;
@@ -5905,13 +5963,17 @@ C3Vector CM2Model::GetAttachmentPosition(uint32_t id) {
     uint16_t bone = 0xFFFF;
     uint16_t index = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xFFFF;
 
-    if (index < data->m_attachments.m_count) {
-        bone = data->m_attachments[index].m_bone;
+    if (index >= data->m_attachments.m_count) {
+        // MODIFIED: an id the attachment table does not have left index at 0xFFFF, and the original read the
+        // attachment entry through it. There is no attachment to place, so answer the origin.
+        return C3Vector(0.0f, 0.0f, 0.0f);
     }
+
+    bone = data->m_attachments[index].m_bone;
 
     this->Animate();
 
-    return data->m_attachments[index].m_position * this->m_boneMatrices[bone] * this->m_scene->m_viewInv;
+    return data->m_attachments[index].m_position * this->BoneMatrixOrRoot(bone) * this->m_scene->m_viewInv;
 }
 
 // VERIFY: 726b46b5 manual
@@ -5925,7 +5987,12 @@ C44Matrix CM2Model::GetAttachmentWorldTransform(uint32_t id) {
     uint16_t bone = 0xFFFF;
     uint16_t index = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xFFFF;
 
-    if (index < data->m_attachments.m_count) {
+    // MODIFIED: an id the attachment table does not have left index past the end of m_attachments, and the
+    // original read the attachment entry through it in the branch below. It now takes the same root-matrix
+    // answer the missing-attachment case already took.
+    const int32_t found = index < data->m_attachments.m_count;
+
+    if (found) {
         bone = data->m_attachments[index].m_bone;
     }
 
@@ -5933,11 +6000,11 @@ C44Matrix CM2Model::GetAttachmentWorldTransform(uint32_t id) {
 
     C44Matrix transform;
 
-    if (index == 0xFFFF) {
+    if (!found) {
         transform = *this->m_boneMatrices;
     } else {
         M2Attachment* attachment = &data->m_attachments[index];
-        transform = this->m_boneMatrices[bone];
+        transform = this->BoneMatrixOrRoot(bone);
         transform.Translate(attachment->m_position);
     }
 
@@ -5967,7 +6034,7 @@ float CM2Model::GetAttachmentWorldScale(uint32_t id) {
     if (index == 0xFFFF) {
         transform = *this->m_boneMatrices;
     } else {
-        transform = this->m_boneMatrices[bone];
+        transform = this->BoneMatrixOrRoot(bone);
     }
 
     return sqrtf(transform.a2 * transform.a2 + transform.a1 * transform.a1 + transform.a0 * transform.a0);
@@ -6064,7 +6131,7 @@ C3Vector CM2Model::GetEventPosition(uint32_t id) {
     }
 
     this->Animate();
-    return *position * this->m_boneMatrices[bone] * this->m_scene->m_viewInv;
+    return *position * this->BoneMatrixOrRoot(bone) * this->m_scene->m_viewInv;
 }
 
 // VERIFY: 462f2ec0 manual
@@ -6083,7 +6150,7 @@ C44Matrix CM2Model::GetEventWorldTransform(uint32_t id) {
 
     this->Animate();
 
-    C44Matrix transform = this->m_boneMatrices[bone];
+    C44Matrix transform = this->BoneMatrixOrRoot(bone);
     transform.Translate(*position);
     transform *= this->m_scene->m_viewInv;
     return transform;
@@ -7716,6 +7783,53 @@ CAaBox CM2Model::GetBoundingBox() {
     }
 
     return this->m_shared->m_data->m_bounds.m_extent;
+}
+
+// NOT IN BINARY. The bone matrix for a bone index out of the skin data's own bone list, or null when the
+// model has no bone matrices or the index is past the end. Every palette writer indexed m_boneMatrices with
+// a value read straight out of the file; a combo table naming a bone the model does not have ran off the end
+// of the array, and the matrix it read there was uploaded as if it were a bone.
+const C44Matrix* CM2Model::BoneMatrixSafe(uint32_t index) const {
+    if (!this->m_shared || !this->m_shared->m_data || !this->m_boneMatrices) {
+        return nullptr;
+    }
+
+    const uint32_t count = this->m_shared->m_data->m_bones.m_count;
+
+    if (!count || index >= count) {
+        return nullptr;
+    }
+
+    return &this->m_boneMatrices[index];
+}
+
+// NOT IN BINARY. The bone matrix for a bone index out of the model's own data, or the root matrix when the
+// index is past the end of the bone list. The callers here need a matrix to multiply with, not a nullable one:
+// light, attachment, ribbon, particle, event and parent-bone indices are uint16_t fields read straight out of
+// the M2 file and were used to index m_boneMatrices unguarded. The root is m_boneMatrices[0], which both
+// animation paths store the model's own transform into, so a bad index poses the effect with the model's
+// transform instead of reading whatever followed the array.
+const C44Matrix& CM2Model::BoneMatrixOrRoot(uint32_t index) const {
+    if (this->m_boneMatrices) {
+        if (this->m_shared && this->m_shared->m_data && index < this->m_shared->m_data->m_bones.m_count) {
+            return this->m_boneMatrices[index];
+        }
+
+        return this->m_boneMatrices[0];
+    }
+
+    return this->m_matrixF4;
+}
+
+// NOT IN BINARY. The animated bone for a bone index out of the model's own data, or the root bone when the
+// index is past the end. The light, attachment, ribbon and particle tables name a bone whose tracks drive them,
+// and m_bones has exactly one entry per bone in the file, so an index past the end read whatever followed it.
+M2ModelBone* CM2Model::BoneOrRoot(uint32_t index) {
+    if (this->m_bones && this->m_shared && this->m_shared->m_data && index < this->m_shared->m_data->m_bones.m_count) {
+        return &this->m_bones[index];
+    }
+
+    return this->m_bones;
 }
 
 // VERIFY: 542067ba manual

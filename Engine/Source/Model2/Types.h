@@ -94,6 +94,14 @@ enum EModelModQ : uint32_t {
     MODEL_COMMAND_NOT_QUEUED = 0xFFFFFFFF,
 };
 
+// NOT IN BINARY. The bone palette a skinned batch uploads starts at vertex-shader constant register 31
+// and takes 3 registers per bone, so the 256-register shadow array (see CGxDevice::ShadowConstants) is only
+// large enough for 75 bones. A retail skin section with more than that ran off the end of the array and over
+// the globals that follow it. Everything that writes the palette clamps to this, and anything that walks the
+// same range on its own uses it as the bound.
+constexpr uint32_t M2_MAX_PALETTE_REGISTERS = 256 - 31;
+constexpr uint32_t M2_PALETTE_FIRST_REGISTER = 31;
+
 class CM2ModelCall;
 
 class CM2ModelCall {

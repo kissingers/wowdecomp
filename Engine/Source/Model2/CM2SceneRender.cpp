@@ -323,8 +323,12 @@ void CM2SceneRender::SetupMaterial() {
         } else if (this->m_curSkinSection->m_boneCount != 1) {
             GxRsSet(GxRs_NormalizeNormals, 1);
         } else {
-            const C44Matrix& bone = this->m_curModel->m_boneMatrices[this->m_data->m_boneCombos[this->m_curSkinSection->m_boneComboIndex]];
-            normalize = fabsf(bone.a2 * bone.a2 + bone.a1 * bone.a1 + bone.a0 * bone.a0 - 1.0f) > 0.001f;
+            // MODIFIED: the combo index came straight out of the file; one naming a bone the model does not
+            // have read past the end of m_boneMatrices. The model's own matrix is the fallback, which is what
+            // the branch above uses.
+            const C44Matrix* bone = this->m_curModel->BoneMatrixSafe(this->m_data->m_boneCombos[this->m_curSkinSection->m_boneComboIndex]);
+            const C44Matrix& matrix = bone ? *bone : this->m_curModel->m_matrixF4;
+            normalize = fabsf(matrix.a2 * matrix.a2 + matrix.a1 * matrix.a1 + matrix.a0 * matrix.a0 - 1.0f) > 0.001f;
             GxRsSet(GxRs_NormalizeNormals, normalize);
         }
 
@@ -427,26 +431,45 @@ void CM2SceneRender::DrawBatch() {
     this->SetupTextures();
 
     if (CShaderEffect::s_enableShaders && (this->m_curType != this->m_prevType || this->m_curModel != this->m_prevModel || this->m_curSkinSection->m_boneComboIndex != this->m_prevSkinSection->m_boneComboIndex)) {
-        float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + 31 * 4;
+        // MODIFIED: the original wrote m_boneCount bones unconditionally, which ran off the end of the
+        // 256-register shadow array (and of m_boneMatrices) on a section with more than 75. See
+        // M2_MAX_PALETTE_REGISTERS in Model2/Types.h for the bound and why it exists.
+        float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + M2_PALETTE_FIRST_REGISTER * 4;
+        uint32_t registers = 0;
+        const uint32_t comboCount = this->m_data->m_boneCombos.m_count;
 
-        for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount; i++) {
-            const C44Matrix& bone = this->m_curModel->m_boneMatrices[this->m_data->m_boneCombos[i + this->m_curSkinSection->m_boneComboIndex]];
-            constants[0] = bone.a0;
-            constants[1] = bone.b0;
-            constants[2] = bone.c0;
-            constants[3] = bone.d0;
-            constants[4] = bone.a1;
-            constants[5] = bone.b1;
-            constants[6] = bone.c1;
-            constants[7] = bone.d1;
-            constants[8] = bone.a2;
-            constants[9] = bone.b2;
-            constants[10] = bone.c2;
-            constants[11] = bone.d2;
+        for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
+            const uint32_t combo = i + this->m_curSkinSection->m_boneComboIndex;
+
+            if (combo >= comboCount) {
+                break;
+            }
+
+            const C44Matrix* bone = this->m_curModel->BoneMatrixSafe(this->m_data->m_boneCombos[combo]);
+
+            if (!bone) {
+                break;
+            }
+
+            constants[0] = bone->a0;
+            constants[1] = bone->b0;
+            constants[2] = bone->c0;
+            constants[3] = bone->d0;
+            constants[4] = bone->a1;
+            constants[5] = bone->b1;
+            constants[6] = bone->c1;
+            constants[7] = bone->d1;
+            constants[8] = bone->a2;
+            constants[9] = bone->b2;
+            constants[10] = bone->c2;
+            constants[11] = bone->d2;
             constants += 12;
+            registers += 3;
         }
 
-        g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, 31, 3 * this->m_curSkinSection->m_boneCount);
+        if (registers) {
+            g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, M2_PALETTE_FIRST_REGISTER, registers);
+        }
     }
 
     if (this->m_curElement->m_flags & 4) {
@@ -622,32 +645,64 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
                 instances = total - done;
             }
 
-            float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + 31 * 4;
+            // MODIFIED: same palette bound as DrawBatch, but an instanced draw packs several models into the
+            // one 256-register array, so how many instances fit depends on the section's bone count. The
+            // instance count is cut before the write rather than the write being truncated: a batch drawn
+            // with more instances than had their palette uploaded would read stale registers for the rest.
+            const uint32_t bonesPerInstance = 3 * this->m_curSkinSection->m_boneCount;
+
+            if (bonesPerInstance) {
+                const uint32_t fitted = M2_MAX_PALETTE_REGISTERS / bonesPerInstance;
+
+                if (fitted < instances) {
+                    instances = fitted;
+                }
+            }
+
+            if (!instances) {
+                break;
+            }
+
+            float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + M2_PALETTE_FIRST_REGISTER * 4;
             uint32_t registers = 0;
+            const uint32_t comboCount = this->m_data->m_boneCombos.m_count;
 
             for (uint32_t n = 0; n < instances; n++) {
                 CM2Model* model = elements[indices[done + n]].m_model;
 
-                for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount; i++) {
-                    const C44Matrix& bone = model->m_boneMatrices[this->m_data->m_boneCombos[i + this->m_curSkinSection->m_boneComboIndex]];
-                    constants[0] = bone.a0;
-                    constants[1] = bone.b0;
-                    constants[2] = bone.c0;
-                    constants[3] = bone.d0;
-                    constants[4] = bone.a1;
-                    constants[5] = bone.b1;
-                    constants[6] = bone.c1;
-                    constants[7] = bone.d1;
-                    constants[8] = bone.a2;
-                    constants[9] = bone.b2;
-                    constants[10] = bone.c2;
-                    constants[11] = bone.d2;
+                for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
+                    const uint32_t combo = i + this->m_curSkinSection->m_boneComboIndex;
+
+                    if (combo >= comboCount) {
+                        break;
+                    }
+
+                    const C44Matrix* bone = model->BoneMatrixSafe(this->m_data->m_boneCombos[combo]);
+
+                    if (!bone) {
+                        break;
+                    }
+
+                    constants[0] = bone->a0;
+                    constants[1] = bone->b0;
+                    constants[2] = bone->c0;
+                    constants[3] = bone->d0;
+                    constants[4] = bone->a1;
+                    constants[5] = bone->b1;
+                    constants[6] = bone->c1;
+                    constants[7] = bone->d1;
+                    constants[8] = bone->a2;
+                    constants[9] = bone->b2;
+                    constants[10] = bone->c2;
+                    constants[11] = bone->d2;
                     constants += 12;
-                    registers++;
+                    registers += 3;
                 }
             }
 
-            g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, 31, 3 * registers);
+            if (registers) {
+                g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, M2_PALETTE_FIRST_REGISTER, registers);
+            }
             CShaderEffect::SetShaders(this->m_curElement->m_vertexPermute, this->m_curElement->m_pixelPermute);
 
             batch.m_count = instances * this->m_curSkinSection->m_indexCount;
@@ -677,8 +732,11 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
                 vertices += 32 * section->m_vertexCount;
 
                 if (!normalize) {
-                    const C44Matrix& bone = model->m_boneMatrices[this->m_data->m_boneCombos[section->m_boneComboIndex]];
-                    normalize = fabsf(bone.a2 * bone.a2 + bone.a1 * bone.a1 + bone.a0 * bone.a0 - 1.0f) > 0.001f;
+                    // MODIFIED: the combo index came straight out of the file, so a combo naming a bone the
+                    // model does not have read past the end of m_boneMatrices. Without one, the section is
+                    // treated as needing normalisation, which is the safe answer.
+                    const C44Matrix* bone = model->BoneMatrixSafe(this->m_data->m_boneCombos[section->m_boneComboIndex]);
+                    normalize = !bone || fabsf(bone->a2 * bone->a2 + bone->a1 * bone->a1 + bone->a0 * bone->a0 - 1.0f) > 0.001f;
                 }
             }
 

@@ -268,6 +268,20 @@ class CM2Model {
     float GetBoneSequenceSpeed(uint32_t boneId);
     CAaBox GetBoundingBox();
     CAaSphere GetBoundingSphere();
+    const C44Matrix* BoneMatrixSafe(uint32_t index) const;
+
+    // NOT IN BINARY. The bone matrix for a bone index taken out of the model's own data, or the model's root
+    // matrix when that index is past the end of the bone list. Bone indices for lights, attachments, ribbons,
+    // particles, events and parent bones are uint16_t fields read straight out of the M2 file, and every one of
+    // them was used to index m_boneMatrices with no bound. The root matrix is what m_boneMatrices[0] holds, so a
+    // bad index leaves the caller posed with the model's own transform rather than with an out-of-bounds read.
+    const C44Matrix& BoneMatrixOrRoot(uint32_t index) const;
+
+    // NOT IN BINARY. The animated bone for a bone index out of the model's own data, or the root bone when the
+    // index is past the end. m_bones is allocated with one entry per bone in the file, so the light, attachment,
+    // ribbon and particle bone indices that select a track to animate were the same unguarded read as the
+    // matrix ones.
+    M2ModelBone* BoneOrRoot(uint32_t index);
     C44Matrix GetAnimatedWorldTransform();
     CAaBox GetCurrentBoundingBox();
     CAaBox GetMaxBoundingBoxPlusAttachments();

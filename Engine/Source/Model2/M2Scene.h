@@ -135,7 +135,19 @@ extern const uint32_t s_localLighting[M2BLEND_COUNT];
 
 uint32_t ParticleBlendToM2Blend(uint32_t blend);
 uint32_t ParticleFlagsToM2Flags(uint32_t flags);
-void M2BlendBoneMatrices(const C44Matrix* bones, ubyte4 weights, ubyte4 indices, C44Matrix* result);
-void M2BlendBoneMatricesSSE(const C44Matrix* bones, ubyte4 weights, ubyte4 indices, C44Matrix* result);
+void M2BlendBoneMatrices(const C44Matrix* bones, uint32_t boneCount, ubyte4 weights, ubyte4 indices, C44Matrix* result);
+void M2BlendBoneMatricesSSE(const C44Matrix* bones, uint32_t boneCount, ubyte4 weights, ubyte4 indices, C44Matrix* result);
+
+// NOT IN BINARY. A vertex's bone index is one byte out of the skin file and is used to index the model's
+// bone matrix array with no bound in the original. It is clamped here rather than at each of the eight
+// call sites, and a zero count (a model whose bones never loaded) reads the first matrix, which the array
+// always has. Kept inline so the SIMD paths do not pay for a call per vertex.
+inline uint32_t M2ClampBoneIndex(uint32_t index, uint32_t boneCount) {
+    return index < boneCount ? index : 0;
+}
+
+// NOT IN BINARY. The number of bone matrices a model has, which is what M2ClampBoneIndex bounds against.
+// Zero when the model or its shared data is not there, in which case the clamp answers 0 as well.
+uint32_t M2ModelBoneCount(const CM2Model* model);
 
 #endif

@@ -1199,6 +1199,13 @@ int32_t CM2Shared::InitializeSkinProfile() {
         uint32_t count = this->m_skinData->m_vertices.m_count;
         M2Vertex* vertices = new (__FILE__, __LINE__) M2Vertex[count];
 
+        // MODIFIED: the combo lookup below walks two file-driven tables, and the original bounded neither.
+        // A combo index past the end read whatever followed it, and the bone it named was then written into
+        // the vertex as a byte -- which is exactly what every transform path indexes m_boneMatrices with. Both
+        // are bounded here, at the one place the index is packed.
+        const uint32_t comboCount = this->m_data->m_boneCombos.m_count;
+        const uint32_t boneCount = this->m_data->m_bones.m_count;
+
         for (uint32_t i = 0; i < this->m_skinData->m_skinSections.m_count; i++) {
             M2SkinSection* section = &this->m_skinData->m_skinSections[i];
             uint32_t end = section->m_vertexStart + section->m_vertexCount;
@@ -1206,8 +1213,10 @@ int32_t CM2Shared::InitializeSkinProfile() {
             for (uint32_t j = section->m_vertexStart; j < end; j++) {
                 vertices[j] = this->m_data->m_vertices[this->m_skinData->m_vertices[j]];
 
-                for (uint32_t k = 0; k < section->m_boneInfluences; k++) {
-                    vertices[j].m_indices.b[k] = static_cast<uint8_t>(this->m_data->m_boneCombos[section->m_boneComboIndex + this->m_skinData->m_bones[j].b[k]]);
+                for (uint32_t k = 0; k < section->m_boneInfluences && k < 4; k++) {
+                    const uint32_t combo = section->m_boneComboIndex + this->m_skinData->m_bones[j].b[k];
+                    uint32_t bone = combo < comboCount ? this->m_data->m_boneCombos[combo] : 0;
+                    vertices[j].m_indices.b[k] = static_cast<uint8_t>(bone < boneCount ? bone : 0);
                 }
             }
         }

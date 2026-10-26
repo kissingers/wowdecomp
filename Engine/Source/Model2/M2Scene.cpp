@@ -369,10 +369,22 @@ uint32_t CM2Scene::SphereTestModels(const C3Vector& start, const C3Vector& dir, 
     return count;
 }
 
+// NOT IN BINARY. How many bone matrices the model actually allocated -- m_boneMatrices is sized from the
+// skin data's bone list, so that is the bound a vertex's bone index has to be checked against.
+uint32_t M2ModelBoneCount(const CM2Model* model) {
+    if (!model || !model->m_shared || !model->m_shared->m_data) {
+        return 0;
+    }
+
+    return model->m_shared->m_data->m_bones.m_count;
+}
+
 // VERIFY: d49fadc9 manual
 // OFFSET: 0x0081D2C0
-void M2BlendBoneMatricesSSE(const C44Matrix* bones, ubyte4 weights, ubyte4 indices, C44Matrix* result) {
-    const float* bone = reinterpret_cast<const float*>(&bones[indices.b[0]]);
+void M2BlendBoneMatricesSSE(const C44Matrix* bones, uint32_t boneCount, ubyte4 weights, ubyte4 indices, C44Matrix* result) {
+    // MODIFIED: the indices come out of the skin file, so each one is bounded by the model's bone count
+    // before it indexes the array. See M2ClampBoneIndex.
+    const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(indices.b[0], boneCount)]);
     __m128 weight = _mm_set1_ps(weights.b[0] * 0.0039215689f);
     __m128 row0 = _mm_mul_ps(_mm_loadu_ps(&bone[0]), weight);
     __m128 row1 = _mm_mul_ps(_mm_loadu_ps(&bone[4]), weight);
@@ -384,7 +396,7 @@ void M2BlendBoneMatricesSSE(const C44Matrix* bones, ubyte4 weights, ubyte4 indic
             break;
         }
 
-        bone = reinterpret_cast<const float*>(&bones[indices.b[i]]);
+        bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(indices.b[i], boneCount)]);
         weight = _mm_set1_ps(weights.b[i] * 0.0039215689f);
         row0 = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(&bone[0]), weight), row0);
         row1 = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(&bone[4]), weight), row1);
@@ -405,8 +417,9 @@ void M2BlendBoneMatricesSSE(const C44Matrix* bones, ubyte4 weights, ubyte4 indic
 
 // VERIFY: f7794afd auto
 // OFFSET: 0x0081D3D0
-void M2BlendBoneMatrices(const C44Matrix* bones, ubyte4 weights, ubyte4 indices, C44Matrix* result) {
-    const C44Matrix* bone = &bones[indices.b[0]];
+void M2BlendBoneMatrices(const C44Matrix* bones, uint32_t boneCount, ubyte4 weights, ubyte4 indices, C44Matrix* result) {
+    // MODIFIED: bounded the same way as the SSE path above; see M2ClampBoneIndex.
+    const C44Matrix* bone = &bones[M2ClampBoneIndex(indices.b[0], boneCount)];
     float weight = weights.b[0] * 0.0039215689f;
     result->a0 = bone->a0 * weight;
     result->a1 = bone->a1 * weight;
@@ -426,7 +439,7 @@ void M2BlendBoneMatrices(const C44Matrix* bones, ubyte4 weights, ubyte4 indices,
             break;
         }
 
-        bone = &bones[indices.b[i]];
+        bone = &bones[M2ClampBoneIndex(indices.b[i], boneCount)];
         weight = weights.b[i] * 0.0039215689f;
         result->a0 = bone->a0 * weight + result->a0;
         result->a1 = bone->a1 * weight + result->a1;
@@ -500,6 +513,7 @@ void CM2Scene::TransformHitTestVerticesBlendSSE(const CM2Model* model, const M2S
     C44Matrix matrix;
     uint32_t weights = 0;
     uint32_t indices = 0;
+    uint32_t boneCount = M2ModelBoneCount(model);
     uint32_t end = section->m_vertexStart + section->m_vertexCount;
 
     for (uint32_t i = section->m_vertexStart; i < end; i++) {
@@ -508,7 +522,7 @@ void CM2Scene::TransformHitTestVerticesBlendSSE(const CM2Model* model, const M2S
         if (*reinterpret_cast<uint32_t*>(&vertex->m_weights) != weights || *reinterpret_cast<uint32_t*>(&vertex->m_indices) != indices) {
             weights = *reinterpret_cast<uint32_t*>(&vertex->m_weights);
             indices = *reinterpret_cast<uint32_t*>(&vertex->m_indices);
-            M2BlendBoneMatricesSSE(model->m_boneMatrices, vertex->m_weights, vertex->m_indices, &matrix);
+            M2BlendBoneMatricesSSE(model->m_boneMatrices, boneCount, vertex->m_weights, vertex->m_indices, &matrix);
         }
 
         C3Vector p = vertex->m_position * matrix;
@@ -535,6 +549,7 @@ void CM2Scene::TransformHitTestVerticesBlend(const CM2Model* model, const M2Skin
     C44Matrix matrix;
     uint32_t weights = 0;
     uint32_t indices = 0;
+    uint32_t boneCount = M2ModelBoneCount(model);
     uint32_t end = section->m_vertexStart + section->m_vertexCount;
 
     for (uint32_t i = section->m_vertexStart; i < end; i++) {
@@ -543,7 +558,7 @@ void CM2Scene::TransformHitTestVerticesBlend(const CM2Model* model, const M2Skin
         if (*reinterpret_cast<uint32_t*>(&vertex->m_weights) != weights || *reinterpret_cast<uint32_t*>(&vertex->m_indices) != indices) {
             weights = *reinterpret_cast<uint32_t*>(&vertex->m_weights);
             indices = *reinterpret_cast<uint32_t*>(&vertex->m_indices);
-            M2BlendBoneMatrices(model->m_boneMatrices, vertex->m_weights, vertex->m_indices, &matrix);
+            M2BlendBoneMatrices(model->m_boneMatrices, boneCount, vertex->m_weights, vertex->m_indices, &matrix);
         }
 
         C3Vector p = vertex->m_position * matrix;
@@ -567,11 +582,13 @@ void CM2Scene::TransformHitTestVerticesBlend(const CM2Model* model, const M2Skin
 void CM2Scene::TransformHitTestVertices(const CM2Model* model, const M2SkinProfile* skinData, const M2SkinSection* section, int32_t normals, const C3Vector& dir, float d) {
     M2Data* data = model->m_shared->m_data;
     C3Vector* out = this->m_hitVerts;
+    uint32_t boneCount = M2ModelBoneCount(model);
     uint32_t end = section->m_vertexStart + section->m_vertexCount;
 
     for (uint32_t i = section->m_vertexStart; i < end; i++) {
         M2Vertex* vertex = &data->m_vertices[skinData->m_vertices[i]];
-        const C44Matrix& matrix = model->m_boneMatrices[vertex->m_indices.b[0]];
+        // MODIFIED: the index is one byte out of the skin file; bound it before it reaches the array.
+        const C44Matrix& matrix = model->m_boneMatrices[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)];
         C3Vector p = vertex->m_position * matrix;
 
         if (normals) {
@@ -1887,11 +1904,13 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
                 element->m_depth = model->m_scaleSq;
                 sortDepth = model->m_scaleSq;
             } else if (data->m_flags & 0x10) {
-                C3Vector position = section->m_sortCenterPosition * model->m_boneMatrices[section->m_centerBoneIndex];
+                // MODIFIED: m_centerBoneIndex is a uint16_t out of the skin section and was used to index
+                // m_boneMatrices unguarded; an index past the bone list now sorts by the root bone.
+                C3Vector position = section->m_sortCenterPosition * model->BoneMatrixOrRoot(section->m_centerBoneIndex);
                 element->m_depth = position.z * position.z + position.y * position.y + position.x * position.x;
                 sortDepth = model->m_scaleSq;
             } else {
-                const C44Matrix& bone = model->m_boneMatrices[section->m_centerBoneIndex];
+                const C44Matrix& bone = model->BoneMatrixOrRoot(section->m_centerBoneIndex);
                 float depth;
 
                 if (batch->m_flags & 3) {
@@ -2113,7 +2132,8 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
             }
 
             M2Particle* particle = &data->m_particles[i];
-            C3Vector position = particle->m_position * model->m_boneMatrices[particle->m_boneIndex];
+            // MODIFIED: m_boneIndex is a uint16_t out of the file and was used to index m_boneMatrices unguarded.
+            C3Vector position = particle->m_position * model->BoneMatrixOrRoot(particle->m_boneIndex);
             float depth = position.z * position.z + position.y * position.y + position.x * position.x;
 
             this->AddParticleElement(emitter, model, depth, alpha, split, elementIndex, additiveCount);
