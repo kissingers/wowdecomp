@@ -226,7 +226,19 @@ OsTimeManager::OsTimeManager(OsTimeManager::TimingMethod method) {
     }
 
     this->m_scaleToMs = 1000.0 / static_cast<double>(clocksPerSecond);
+
+    // MODIFIED: the original stored zero here -- 0x0086AF0B is `fldz; fstp qword ptr [esi + 0x18]` --
+    // which left Snapshot() handing back the raw system clock: milliseconds since Windows started, not
+    // since the client did. OsGetAsyncTimeMs() truncates that to uint32_t, and the timestamps built on
+    // it are signed 32-bit values, so once a machine has been up for 24.85 days they go negative.
+    // AuraData::m_endTime is the first to break, and every buff timer then reads as already expired.
+    // Subtracting the clock reading at startup rebases it onto the session, where 24.85 days of
+    // continuous play is not a thing. Snapshot() is unchanged: it already adds this field, and an
+    // offset from the clock's own origin is what the field is for.
+    //
+    // Zeroed first so the Snapshot() call below returns the raw reading rather than an offset one.
     this->m_timeBegin = 0.0;
+    this->m_timeBegin -= static_cast<double>(this->Snapshot());
 }
 
 // VERIFY: 46e9a018 manual
