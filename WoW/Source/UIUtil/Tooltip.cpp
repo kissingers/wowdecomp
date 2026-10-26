@@ -1932,7 +1932,7 @@ int32_t CGTooltip::SetUnit(const WOWGUID& guid, int32_t showHealth, const WOWGUI
         }
     } else if (state) {
         dead = (state->m_flags & 0x1) && state->m_health <= 0;
-        unitLevel = reinterpret_cast<int32_t*>(state)[12];
+        unitLevel = state->m_level;
     } else {
         showLevel = 0;
 
@@ -2071,7 +2071,7 @@ int32_t CGTooltip::SetUnit(const WOWGUID& guid, int32_t showHealth, const WOWGUI
     }
 
     if (CGGameUI::IsPartyMember(guid) && guid != ClntObjMgrGetActivePlayer() && !unit) {
-        if (state && AreaListGetName(reinterpret_cast<int32_t*>(state)[13], line, sizeof(line), 0)) {
+        if (state && AreaListGetName(state->m_zoneID, line, sizeof(line), 0)) {
             this->AddLine(line, nullptr, textColor, textColor, 0);
         }
     } else if (unit && unit->IsPVPLeader()) {
