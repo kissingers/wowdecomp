@@ -76,6 +76,11 @@ static int32_t Script_GetActionInfo(lua_State* L) {
     }
 
     int32_t slot = static_cast<int32_t>(static_cast<int64_t>(lua_tonumber(L, 1)));
+#if defined(WOWDECOMP_ARCH_64)
+    if (slot < 1 || static_cast<uint32_t>(slot) > sizeof(CGActionBar::m_slotActions) / sizeof(CGActionBar::m_slotActions[0])) {
+        return 0;
+    }
+#endif
     uint32_t action = CGActionBar::m_slotActions[slot - 1];
 
     if (action && !(action & 0xF0000000)) {
@@ -239,6 +244,12 @@ static int32_t Script_GetActionText(lua_State* L) {
     }
 
     int32_t slot = static_cast<int32_t>(static_cast<int64_t>(lua_tonumber(L, 1)));
+#if defined(WOWDECOMP_ARCH_64)
+    if (slot < 1 || static_cast<uint32_t>(slot) > sizeof(CGActionBar::m_slotActions) / sizeof(CGActionBar::m_slotActions[0])) {
+        lua_pushnil(L);
+        return 1;
+    }
+#endif
     uint32_t action = CGActionBar::m_slotActions[slot - 1];
 
     if (action) {
