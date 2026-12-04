@@ -397,7 +397,7 @@ CHARCODEDESC* CGxFont::NewCodeDesc(uint32_t code) {
         this->m_activeCharacterCache.LinkToHead(desc);
 
         if (cache) {
-            cache->m_anyDirtyGlyphs = 1;
+            cache->MarkDirty(desc);
         }
     }
 

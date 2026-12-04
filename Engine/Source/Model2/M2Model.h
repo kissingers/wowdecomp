@@ -514,4 +514,48 @@ M2ModelTrack<T>::M2ModelTrack() {
     memset(&this->m_currentValue, 0, sizeof(T));
 }
 
+inline const C44Matrix* CM2Model::BoneMatrixSafe(uint32_t index) const {
+    if (!this->m_shared || !this->m_shared->m_data || !this->m_boneMatrices) {
+        return nullptr;
+    }
+
+    const uint32_t count = this->m_shared->m_data->m_bones.m_count;
+
+    if (!count || index >= count) {
+        return nullptr;
+    }
+
+    return &this->m_boneMatrices[index];
+}
+
+inline const C44Matrix& CM2Model::BoneMatrixOrRoot(uint32_t index) const {
+    if (this->m_boneMatrices) {
+        if (this->m_shared && this->m_shared->m_data && index < this->m_shared->m_data->m_bones.m_count) {
+            return this->m_boneMatrices[index];
+        }
+
+        return this->m_boneMatrices[0];
+    }
+
+    return this->m_matrixF4;
+}
+
+inline M2ModelBone* CM2Model::BoneOrRoot(uint32_t index) {
+    if (this->m_bones && this->m_shared && this->m_shared->m_data && index < this->m_shared->m_data->m_bones.m_count) {
+        return &this->m_bones[index];
+    }
+
+    return this->m_bones;
+}
+
+// NOT IN BINARY. How many bone matrices the model actually allocated -- m_boneMatrices is sized from the
+// skin data's bone list, so that is the bound a vertex's bone index has to be checked against.
+inline uint32_t M2ModelBoneCount(const CM2Model* model) {
+    if (!model || !model->m_shared || !model->m_shared->m_data) {
+        return 0;
+    }
+
+    return model->m_shared->m_data->m_bones.m_count;
+}
+
 #endif

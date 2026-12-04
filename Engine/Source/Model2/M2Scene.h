@@ -146,8 +146,4 @@ inline uint32_t M2ClampBoneIndex(uint32_t index, uint32_t boneCount) {
     return index < boneCount ? index : 0;
 }
 
-// NOT IN BINARY. The number of bone matrices a model has, which is what M2ClampBoneIndex bounds against.
-// Zero when the model or its shared data is not there, in which case the clamp answers 0 as well.
-uint32_t M2ModelBoneCount(const CM2Model* model);
-
 #endif

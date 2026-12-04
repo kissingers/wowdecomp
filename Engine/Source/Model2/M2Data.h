@@ -376,15 +376,7 @@ inline T& M2Array<T>::operator[](uint32_t index) const {
 
 template <class T>
 inline T* M2Array<T>::Data() const {
-    uintptr_t address = reinterpret_cast<uintptr_t>(this);
-
-    if (this->m_offset & 0x80000000u) {
-        address -= static_cast<uintptr_t>(0u - this->m_offset);
-    } else {
-        address += static_cast<uintptr_t>(this->m_offset);
-    }
-
-    return reinterpret_cast<T*>(address);
+    return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(this) + static_cast<intptr_t>(static_cast<int32_t>(this->m_offset)));
 }
 
 template <class T>

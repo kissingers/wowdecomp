@@ -339,9 +339,70 @@ void TEXTURECACHE::PasteGlyphNonOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t
 void TEXTURECACHE::UpdateDirty() {
     if (this->m_anyDirtyGlyphs && this->m_texture) {
         CGxTex* gxTex = TextureGetGxTex(this->m_texture, 1, nullptr);
-        GxTexUpdate(gxTex, 0, 0, 256, 256, 1);
+
+        if (!gxTex) {
+            return;
+        }
+
+        CiRect rect = this->m_dirtyRect;
+
+        if (rect.minX >= rect.maxX || rect.minY >= rect.maxY) {
+            rect = CiRect(0, 0, 256, 256);
+        }
+
+        if (gxTex->m_needsUpdate) {
+            const CiRect& pending = gxTex->m_updateRect;
+
+            if (pending.minX < rect.minX) {
+                rect.minX = pending.minX;
+            }
+
+            if (pending.minY < rect.minY) {
+                rect.minY = pending.minY;
+            }
+
+            if (pending.maxX > rect.maxX) {
+                rect.maxX = pending.maxX;
+            }
+
+            if (pending.maxY > rect.maxY) {
+                rect.maxY = pending.maxY;
+            }
+        }
+
+        GxTexUpdate(gxTex, rect.minX, rect.minY, rect.maxX, rect.maxY, 1);
+
+        this->m_dirtyRect = CiRect();
         this->m_anyDirtyGlyphs = 0;
     }
+}
+
+void TEXTURECACHE::MarkDirty(const CHARCODEDESC* desc) {
+    uint32_t cellHeight = this->m_theFace ? this->m_theFace->m_cellHeight : 0;
+
+    if (!desc || !cellHeight || desc->m_rowNumber >= this->m_textureRows.m_count) {
+        this->m_dirtyRect = CiRect(0, 0, 256, 256);
+        this->m_anyDirtyGlyphs = 1;
+        return;
+    }
+
+    uint32_t top = desc->m_rowNumber * cellHeight;
+    uint32_t bottom = top + cellHeight;
+    CiRect band(static_cast<int32_t>(top), 0, static_cast<int32_t>(bottom > 256 ? 256 : bottom), 256);
+
+    if (this->m_dirtyRect.minX >= this->m_dirtyRect.maxX || this->m_dirtyRect.minY >= this->m_dirtyRect.maxY) {
+        this->m_dirtyRect = band;
+    } else {
+        if (band.minY < this->m_dirtyRect.minY) {
+            this->m_dirtyRect.minY = band.minY;
+        }
+
+        if (band.maxY > this->m_dirtyRect.maxY) {
+            this->m_dirtyRect.maxY = band.maxY;
+        }
+    }
+
+    this->m_anyDirtyGlyphs = 1;
 }
 
 // VERIFY: 0d8fc085 manual
@@ -369,6 +430,39 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
 
     TEXTURECACHE* cache = static_cast<TEXTURECACHE*>(userArg);
 
+    CiRect rect(0, 0, 256, 256);
+    CGxTex* gxTex = cache->m_texture ? cache->m_texture->m_gxTex : nullptr;
+
+    if (gxTex && gxTex->m_updateRect.minX < gxTex->m_updateRect.maxX && gxTex->m_updateRect.minY < gxTex->m_updateRect.maxY) {
+        rect = gxTex->m_updateRect;
+
+        if (rect.minX < 0) {
+            rect.minX = 0;
+        }
+
+        if (rect.minY < 0) {
+            rect.minY = 0;
+        }
+
+        if (rect.maxX > 256) {
+            rect.maxX = 256;
+        }
+
+        if (rect.maxY > 256) {
+            rect.maxY = 256;
+        }
+    }
+
+    if (rect.minX >= rect.maxX || rect.minY >= rect.maxY) {
+        rect = CiRect(0, 0, 256, 256);
+    }
+
+    const uint32_t clearWidth = static_cast<uint32_t>(rect.maxX - rect.minX);
+
+    for (int32_t y = rect.minY; y < rect.maxY; y++) {
+        memset(&s_textureData[static_cast<size_t>(y) * 256 + rect.minX], 0, clearWidth * sizeof(uint16_t));
+    }
+
     for (uint32_t row = cache->m_textureRows.m_count; row > 0; row--) {
         TEXTURECACHEROW& cacheRow = cache->m_textureRows.m_data[row - 1];
 
@@ -378,6 +472,15 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
             }
 
             CGxFont* font = cache->m_theFace;
+            int32_t cellTop = static_cast<int32_t>(glyph->m_rowNumber * font->m_cellHeight);
+            int32_t cellBottom = cellTop + static_cast<int32_t>(font->m_cellHeight);
+            int32_t cellLeft = static_cast<int32_t>(glyph->m_glyphStartPixel);
+            int32_t cellRight = cellLeft + static_cast<int32_t>(glyph->m_bitmapData.m_glyphCellWidth);
+
+            if (cellBottom <= rect.minY || cellTop >= rect.maxY || cellRight <= rect.minX || cellLeft >= rect.maxX) {
+                continue;
+            }
+
             uint16_t* dest = &s_textureData[glyph->m_glyphStartPixel + ((glyph->m_rowNumber * font->m_cellHeight) << 8)];
 
             if (font->m_fontFlags & 1) {
@@ -411,6 +514,8 @@ void TEXTURECACHE::Initialize(CGxFont* face, uint32_t cellHeight) {
     this->m_theFace = face;
     uint32_t rows = 256 / cellHeight;
     this->m_textureRows.SetCount(rows);
+    this->m_dirtyRect = CiRect();
+    this->m_anyDirtyGlyphs = 0;
 
     for (uint32_t i = 0; i < rows; i++) {
         this->m_textureRows.m_data[i].m_widestFreeSlot = 256;
@@ -422,6 +527,7 @@ TEXTURECACHE::TEXTURECACHE() {
     this->m_texture = nullptr;
     this->m_theFace = nullptr;
     this->m_anyDirtyGlyphs = 0;
+    this->m_dirtyRect = CiRect();
 }
 
 // INLINED
@@ -437,4 +543,6 @@ void TEXTURECACHE::Destroy() {
 
     this->m_texture = nullptr;
     this->m_textureRows.Clear();
+    this->m_dirtyRect = CiRect();
+    this->m_anyDirtyGlyphs = 0;
 }

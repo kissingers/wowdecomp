@@ -9,6 +9,7 @@
 #include "Engine/Source/Tempest/C2Vector.h"
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/CImVector.h"
+#include "Engine/Source/Tempest/CiRect.h"
 #include "Engine/Source/Tempest/CRect.h"
 
 class CGxVertexPCT;
@@ -108,12 +109,17 @@ struct TEXTURECACHE {
     /* 0008 */ uint8_t m_anyDirtyGlyphs;
     /* 000C */ TSFixedArray<TEXTURECACHEROW> m_textureRows;
 
+    // Bounds the glyph rows dirtied since the last upload so UpdateDirty and TextureCallback only
+    // rebuild and transfer the changed band; an empty rectangle falls back to the whole page.
+    CiRect m_dirtyRect;
+
     TEXTURECACHE();
     ~TEXTURECACHE();
     CHARCODEDESC* AllocateNewGlyph(GLYPHBITMAPDATA* data);
     void CreateTexture(int32_t filter);
     void Destroy();
     void Initialize(CGxFont* face, uint32_t cellHeight);
+    void MarkDirty(const CHARCODEDESC* desc);
     void PasteGlyphNonOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* dest);
     void PasteGlyphNonOutlinedMonochrome(const GLYPHBITMAPDATA& data, uint16_t* dest);
     void PasteGlyphOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* dest);

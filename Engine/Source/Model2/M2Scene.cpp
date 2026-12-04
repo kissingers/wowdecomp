@@ -369,16 +369,6 @@ uint32_t CM2Scene::SphereTestModels(const C3Vector& start, const C3Vector& dir, 
     return count;
 }
 
-// NOT IN BINARY. How many bone matrices the model actually allocated -- m_boneMatrices is sized from the
-// skin data's bone list, so that is the bound a vertex's bone index has to be checked against.
-uint32_t M2ModelBoneCount(const CM2Model* model) {
-    if (!model || !model->m_shared || !model->m_shared->m_data) {
-        return 0;
-    }
-
-    return model->m_shared->m_data->m_bones.m_count;
-}
-
 // VERIFY: d49fadc9 manual
 // OFFSET: 0x0081D2C0
 void M2BlendBoneMatricesSSE(const C44Matrix* bones, uint32_t boneCount, ubyte4 weights, ubyte4 indices, C44Matrix* result) {

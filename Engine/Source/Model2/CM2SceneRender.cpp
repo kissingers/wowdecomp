@@ -437,34 +437,41 @@ void CM2SceneRender::DrawBatch() {
         float* constants = g_theGxDevicePtr->ShaderConstantsLock(GxSh_Vertex) + M2_PALETTE_FIRST_REGISTER * 4;
         uint32_t registers = 0;
         const uint32_t comboCount = this->m_data->m_boneCombos.m_count;
+        const C44Matrix* boneMatrices = this->m_curModel->m_boneMatrices;
+        const uint32_t modelBoneCount = M2ModelBoneCount(this->m_curModel);
+        const uint16_t* boneCombos = this->m_data->m_boneCombos.Data();
 
-        for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
-            const uint32_t combo = i + this->m_curSkinSection->m_boneComboIndex;
+        if (boneMatrices && modelBoneCount) {
+            for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
+                const uint32_t combo = i + this->m_curSkinSection->m_boneComboIndex;
 
-            if (combo >= comboCount) {
-                break;
+                if (combo >= comboCount) {
+                    break;
+                }
+
+                const uint16_t boneIndex = boneCombos[combo];
+
+                if (boneIndex >= modelBoneCount) {
+                    break;
+                }
+
+                const C44Matrix* bone = &boneMatrices[boneIndex];
+
+                constants[0] = bone->a0;
+                constants[1] = bone->b0;
+                constants[2] = bone->c0;
+                constants[3] = bone->d0;
+                constants[4] = bone->a1;
+                constants[5] = bone->b1;
+                constants[6] = bone->c1;
+                constants[7] = bone->d1;
+                constants[8] = bone->a2;
+                constants[9] = bone->b2;
+                constants[10] = bone->c2;
+                constants[11] = bone->d2;
+                constants += 12;
+                registers += 3;
             }
-
-            const C44Matrix* bone = this->m_curModel->BoneMatrixSafe(this->m_data->m_boneCombos[combo]);
-
-            if (!bone) {
-                break;
-            }
-
-            constants[0] = bone->a0;
-            constants[1] = bone->b0;
-            constants[2] = bone->c0;
-            constants[3] = bone->d0;
-            constants[4] = bone->a1;
-            constants[5] = bone->b1;
-            constants[6] = bone->c1;
-            constants[7] = bone->d1;
-            constants[8] = bone->a2;
-            constants[9] = bone->b2;
-            constants[10] = bone->c2;
-            constants[11] = bone->d2;
-            constants += 12;
-            registers += 3;
         }
 
         if (registers) {
@@ -667,8 +674,16 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
             uint32_t registers = 0;
             const uint32_t comboCount = this->m_data->m_boneCombos.m_count;
 
+            const uint16_t* boneCombos = this->m_data->m_boneCombos.Data();
+
             for (uint32_t n = 0; n < instances; n++) {
                 CM2Model* model = elements[indices[done + n]].m_model;
+                const C44Matrix* boneMatrices = model->m_boneMatrices;
+                const uint32_t modelBoneCount = M2ModelBoneCount(model);
+
+                if (!boneMatrices || !modelBoneCount) {
+                    continue;
+                }
 
                 for (uint32_t i = 0; i < this->m_curSkinSection->m_boneCount && registers < M2_MAX_PALETTE_REGISTERS; i++) {
                     const uint32_t combo = i + this->m_curSkinSection->m_boneComboIndex;
@@ -677,11 +692,13 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
                         break;
                     }
 
-                    const C44Matrix* bone = model->BoneMatrixSafe(this->m_data->m_boneCombos[combo]);
+                    const uint16_t boneIndex = boneCombos[combo];
 
-                    if (!bone) {
+                    if (boneIndex >= modelBoneCount) {
                         break;
                     }
+
+                    const C44Matrix* bone = &boneMatrices[boneIndex];
 
                     constants[0] = bone->a0;
                     constants[1] = bone->b0;
