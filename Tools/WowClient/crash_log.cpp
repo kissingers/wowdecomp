@@ -7,6 +7,8 @@
 #include <cstring>
 
 static char s_logPath[MAX_PATH];
+static char s_dumpPath[MAX_PATH];
+static volatile LONG s_dumped;
 static HANDLE s_console = INVALID_HANDLE_VALUE;
 static HANDLE s_logFile = INVALID_HANDLE_VALUE;
 
@@ -90,6 +92,33 @@ static void LogStack(CONTEXT* context) {
 #endif
 }
 
+// Write one minidump per run directly from the failing thread so exit-time crashes still produce a dump.
+static void WriteDump(EXCEPTION_POINTERS* info, const char* reason) {
+    if (InterlockedExchange(&s_dumped, 1)) {
+        return;
+    }
+
+    HANDLE file = CreateFileA(s_dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        LogLine("DUMP failed: cannot create the file\n");
+        return;
+    }
+
+    MINIDUMP_EXCEPTION_INFORMATION exception = {};
+    exception.ThreadId = GetCurrentThreadId();
+    exception.ExceptionPointers = info;
+    exception.ClientPointers = FALSE;
+
+    const MINIDUMP_TYPE type = static_cast<MINIDUMP_TYPE>(MiniDumpWithDataSegs | MiniDumpWithHandleData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules
+        | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithFullMemoryInfo | MiniDumpWithProcessThreadData);
+    const BOOL written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, info ? &exception : nullptr, nullptr, nullptr);
+    CloseHandle(file);
+
+    char line[MAX_PATH + 64];
+    _snprintf_s(line, sizeof(line), _TRUNCATE, written ? "DUMP (%s) written to %s\n" : "DUMP (%s) failed (%s)\n", reason, s_dumpPath);
+    LogLine(line);
+}
+
 static LONG CALLBACK FirstChanceHandler(EXCEPTION_POINTERS* info) {
     DWORD code = info->ExceptionRecord->ExceptionCode;
 
@@ -107,6 +136,7 @@ static LONG CALLBACK FirstChanceHandler(EXCEPTION_POINTERS* info) {
 
         LogLine(line);
         LogStack(info->ContextRecord);
+        WriteDump(info, "crash");
     }
 
     return EXCEPTION_CONTINUE_SEARCH;
@@ -166,11 +196,27 @@ static struct CrashLogInit {
         GetModuleFileNameA(nullptr, s_logPath, sizeof(s_logPath));
         char* slash = strrchr(s_logPath, '\\');
 
+        char prevLog[MAX_PATH];
+        char prevDump[MAX_PATH];
+        strcpy_s(s_dumpPath, s_logPath);
+        strcpy_s(prevLog, s_logPath);
+        strcpy_s(prevDump, s_logPath);
+
         if (slash) {
-            strcpy_s(slash + 1, sizeof(s_logPath) - (slash + 1 - s_logPath), "WowClient_crash.log");
+            const size_t offset = slash + 1 - s_logPath;
+            strcpy_s(s_logPath + offset, sizeof(s_logPath) - offset, "WowClient_crash.log");
+            strcpy_s(s_dumpPath + offset, sizeof(s_dumpPath) - offset, "WowClient_crash.dmp");
+            strcpy_s(prevLog + offset, sizeof(prevLog) - offset, "WowClient_crash.prev.log");
+            strcpy_s(prevDump + offset, sizeof(prevDump) - offset, "WowClient_crash.prev.dmp");
         }
 
-        DeleteFileA(s_logPath);
+        // Keep the previous run's log and dump paired instead of deleting them at startup.
+        if (GetFileAttributesA(s_logPath) != INVALID_FILE_ATTRIBUTES) {
+            MoveFileExA(s_logPath, prevLog, MOVEFILE_REPLACE_EXISTING);
+            DeleteFileA(prevDump);
+            MoveFileExA(s_dumpPath, prevDump, MOVEFILE_REPLACE_EXISTING);
+        }
+
         s_logFile = CreateFileA(s_logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
         if (AllocConsole()) {
