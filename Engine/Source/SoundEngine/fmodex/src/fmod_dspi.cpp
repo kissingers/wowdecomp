@@ -719,6 +719,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 2 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
@@ -820,6 +823,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 4 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
@@ -922,6 +928,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 5 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
@@ -1028,6 +1037,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 6 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
@@ -1138,6 +1150,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 8 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
@@ -1277,6 +1292,9 @@ FMOD_RESULT DSPI::calculateSpeakerLevels(float frontleft, float frontright, floa
 
                 FMOD_memset(outlevels, 0, 2 * channels * sizeof(float));
 
+#if defined(_MSC_VER) && defined(__AVX2__)
+#pragma loop(no_vector)
+#endif
                 for (count = 0; count < channels; count++)
                 {
                     if (count & 1)
