@@ -74,6 +74,11 @@ if (EXISTS ${CMAKE_SOURCE_DIR}/ThirdParty/CMakeLists.txt)
     add_subdirectory(ThirdParty)
 endif ()
 
+if (MSVC)
+    # Compile Engine/WoW sources as UTF-8 so non-ASCII macros (e.g. CLIENT_WINDOW_TITLE) keep exact UTF-8 bytes.
+    add_compile_options(/utf-8)
+endif ()
+
 add_subdirectory(Engine/Source/BLPFile)
 add_subdirectory(Engine/Source/Base)
 add_subdirectory(Engine/Source/BlizzardCore)

@@ -9,6 +9,7 @@
 #include "Engine/Source/Gx/CGxTex.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Os/Error.h"
+#include "Engine/Source/Os/Gui.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "ThirdParty/nvapi/nvapi.h"
@@ -2367,10 +2368,14 @@ int32_t CGxDeviceD3d::ICreateWindow(CGxFormat& format) {
         height += CGxDevice::s_clientAdjust.y;
     }
 
-    this->m_hwnd = CreateWindowExA(WS_EX_APPWINDOW, "GxWindowClassD3d", CLIENT_NAME, style, format.m_pos.x, format.m_pos.y, width, height, nullptr, nullptr, instance, this);
+    this->m_hwnd = CreateWindowExA(WS_EX_APPWINDOW, "GxWindowClassD3d", "", style, format.m_pos.x, format.m_pos.y, width, height, nullptr, nullptr, instance, this);
 
-    if (this->m_hwnd && format.m_maximize != 2) {
-        ShowWindow(this->m_hwnd, SW_SHOWNORMAL);
+    if (this->m_hwnd) {
+        OsGuiSetWindowTitle(this->m_hwnd, CLIENT_WINDOW_TITLE);
+
+        if (format.m_maximize != 2) {
+            ShowWindow(this->m_hwnd, SW_SHOWNORMAL);
+        }
     }
 
     return this->m_hwnd != nullptr;

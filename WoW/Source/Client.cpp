@@ -1758,7 +1758,7 @@ bool InitializeGlobal() {
 
     g_startup_StringsDB.Load(__FILE__, __LINE__);
 
-    ConsoleDeviceInitialize(CLIENT_NAME, 1, 1);
+    ConsoleDeviceInitialize(CLIENT_WINDOW_TITLE, 1, 1);
 
     OsIMEInitialize();
     g_rndSeed.SetSeed(OsGetAsyncTimeMs());

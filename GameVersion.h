@@ -9,6 +9,8 @@
 #define GAME_BUILD_TIME "23:54:57"
 
 #define CLIENT_NAME "Waystone"
+// Taskbar and window title shown to the user (edit this single definition to rename).
+#define CLIENT_WINDOW_TITLE "魔兽世界"
 
 #define GAME_VERSION_XSTR(x) #x
 #define GAME_VERSION_STR(x) GAME_VERSION_XSTR(x)
