@@ -35,6 +35,11 @@ else ()
     message(FATAL_ERROR "Unsupported pointer size.")
 endif ()
 
+if (MSVC)
+    # Keep full Release optimization (/O2 /Ob2) while emitting PDB symbols for crash analysis (/Z7 avoids mspdbsrv contention).
+    add_compile_options("$<$<CONFIG:Release>:/Z7>")
+endif ()
+
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
