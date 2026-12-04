@@ -2052,7 +2052,7 @@ void CMissile::FireMissiles(const C3Vector* position) {
             float maxSpeed = this->m_speed + this->m_speed;
             CGUnit_C* caster = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(this->m_casterGuid, TYPE_UNIT, __FILE__, __LINE__));
 
-            if (visual && visual->m_flags < 0) {
+            if (visual && (visual->m_flags & 0x80)) {
                 if (caster) {
                     C3Vector offset = this->TransformPositionByTransport() - this->m_launchPos;
                     distance = sqrt(offset.z * offset.z + offset.y * offset.y + offset.x * offset.x);

@@ -25,6 +25,11 @@
 #include "Engine/Source/Tempest/CImVector.h"
 #include "Engine/Source/Os/OsMemory.h"
 
+// Out of range / 0xFFFF coordinate combo indices (newer or converted models) read as coordinate set 0.
+static uint16_t SafeCoordCombo(const M2Data* data, uint32_t index) {
+    return index < data->m_textureCoordCombos.m_count ? data->m_textureCoordCombos[index] : 0;
+}
+
 // STATIC: 0x00A45644
 static const uint32_t s_skinProfileBoneCounts[4] = { 256, 64, 53, 21 };
 
@@ -475,7 +480,7 @@ CShaderEffect* CM2Shared::GetEffect(uint32_t textureCount, uint16_t shader, uint
         } else {
             vertexShader = "Diffuse_T2";
 
-            if (!this->m_data->m_textureCoordCombos[textureCoordComboIndex]) {
+            if (!SafeCoordCombo(this->m_data, textureCoordComboIndex)) {
                 vertexShader = "Diffuse_T1";
             }
         }
@@ -643,8 +648,16 @@ void CM2Shared::SubstituteSimpleShaders() {
 
         M2Material* material = &this->m_data->m_materials[batch->m_materialIndex];
 
+        auto coordCombo = [this](uint32_t index) -> uint16_t {
+            return index < this->m_data->m_textureCoordCombos.m_count ? this->m_data->m_textureCoordCombos[index] : 0;
+        };
+
+        auto combinerCombo = [this](uint32_t index) -> uint32_t {
+            return index < this->m_data->m_textureCombinerCombos.m_count ? this->m_data->m_textureCombinerCombos[index] : 0;
+        };
+
         if (!(this->m_data->m_flags & 8)) {
-            uint16_t coord = this->m_data->m_textureCoordCombos[batch->m_textureCoordComboIndex];
+            uint16_t coord = coordCombo(batch->m_textureCoordComboIndex);
             uint16_t op = material->m_blendMode != M2BLEND_OPAQUE;
 
             if (coord > 2) {
@@ -662,13 +675,13 @@ void CM2Shared::SubstituteSimpleShaders() {
             batch->m_shader = 0;
 
             for (uint32_t j = 0; j < batch->m_textureCount; j++) {
-                uint32_t op = this->m_data->m_textureCombinerCombos[combiner + j];
+                uint32_t op = combinerCombo(combiner + j);
 
                 if (j == 0 && material->m_blendMode == M2BLEND_OPAQUE) {
                     op = M2COMBINER_OPAQUE;
                 }
 
-                uint16_t coord = this->m_data->m_textureCoordCombos[batch->m_textureCoordComboIndex + j];
+                uint16_t coord = coordCombo(batch->m_textureCoordComboIndex + j);
                 ops[j] = op;
 
                 if (coord > 2) {
@@ -1057,9 +1070,7 @@ void CM2Shared::SubstituteSpecializedShaders() {
                 [[fallthrough]];
             case 0:
                 if (material->m_blendMode == M2BLEND_OPAQUE && batch->m_textureCount == 2 && (op == M2COMBINER_MOD2X || op == M2COMBINER_MOD2X_NA)) {
-                    uint16_t* coords = &this->m_data->m_textureCoordCombos[batch->m_textureCoordComboIndex];
-
-                    if (!coords[0] && coords[1] > 2) {
+                    if (!SafeCoordCombo(this->m_data, batch->m_textureCoordComboIndex) && SafeCoordCombo(this->m_data, batch->m_textureCoordComboIndex + 1) > 2) {
                         state0 = 1;
                     }
                 }
@@ -1072,7 +1083,7 @@ void CM2Shared::SubstituteSpecializedShaders() {
             case 0:
                 break;
             case 1:
-                if ((material->m_blendMode == M2BLEND_ADD || material->m_blendMode == M2BLEND_MOD2X) && batch->m_textureCount == 1 && this->m_data->m_textureCoordCombos[batch->m_textureCoordComboIndex] > 2 && this->m_data->m_textureWeightCombos[base->m_textureWeightComboIndex] == this->m_data->m_textureWeightCombos[batch->m_textureWeightComboIndex]) {
+                if ((material->m_blendMode == M2BLEND_ADD || material->m_blendMode == M2BLEND_MOD2X) && batch->m_textureCount == 1 && SafeCoordCombo(this->m_data, batch->m_textureCoordComboIndex) > 2 && this->m_data->m_textureWeightCombos[base->m_textureWeightComboIndex] == this->m_data->m_textureWeightCombos[batch->m_textureWeightComboIndex]) {
                     batch->m_shader = 0x8000;
                     combined = true;
                     base->m_shader = material->m_blendMode != M2BLEND_ADD ? 0xE : 0x8002;
@@ -1099,7 +1110,7 @@ void CM2Shared::SubstituteSpecializedShaders() {
                 continue;
         }
 
-        if (material->m_blendMode == M2BLEND_OPAQUE && batch->m_textureCount == 1 && !this->m_data->m_textureCoordCombos[batch->m_textureCoordComboIndex]) {
+        if (material->m_blendMode == M2BLEND_OPAQUE && batch->m_textureCount == 1 && !SafeCoordCombo(this->m_data, batch->m_textureCoordComboIndex)) {
             state1 = 1;
         }
     }
@@ -1578,7 +1589,10 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, CAsy
         return 0;
     }
 
-    for (uint16_t* alias = &sequence->m_aliasNext; *alias != sequenceIndex; alias = &this->m_data->m_sequences[*alias].m_aliasNext) {
+    const uint32_t sequenceCount = this->m_data->m_sequences.m_count;
+    uint32_t steps = 0;
+
+    for (uint16_t* alias = &sequence->m_aliasNext; *alias != sequenceIndex && *alias < sequenceCount && steps < sequenceCount; alias = &this->m_data->m_sequences[*alias].m_aliasNext, steps++) {
         if (!this->FinishLoadingLowPrioritySequence(*alias, static_cast<uint8_t*>(object->m_buffer), object->m_size)) {
             return 0;
         }
@@ -1996,6 +2010,10 @@ void CM2Shared::LowPrioritySequenceFailedCallback(void* param) {
 // VERIFY: 0ec0803c manual
 // OFFSET: 0x0083DA10
 CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
+    if (!this->LowPrioritySequenceChainValid(sequenceIndex)) {
+        return nullptr;
+    }
+
     M2Sequence* sequence = &this->m_data->m_sequences[sequenceIndex];
     CM2SequenceLoad* load = this->m_sequenceLoads.NewNode(2, 0, 0);
 
@@ -2007,8 +2025,9 @@ CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
     load->m_shared = this;
 
     M2Sequence* source = sequence;
+    const uint32_t sequenceCount = this->m_data->m_sequences.m_count;
 
-    while (source->m_flags & 0x40) {
+    for (uint32_t steps = 0; (source->m_flags & 0x40) && source->m_aliasNext < sequenceCount && steps < sequenceCount; steps++) {
         source = &this->m_data->m_sequences[source->m_aliasNext];
     }
 
@@ -2054,7 +2073,8 @@ CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
 
     sequence->m_flags |= 0x10;
 
-    for (uint16_t i = sequence->m_aliasNext; i != sequenceIndex; i = this->m_data->m_sequences[i].m_aliasNext) {
+    uint32_t steps = 0;
+    for (uint16_t i = sequence->m_aliasNext; i != sequenceIndex && i < sequenceCount && steps < sequenceCount; i = this->m_data->m_sequences[i].m_aliasNext, steps++) {
         this->m_data->m_sequences[i].m_flags |= 0x10;
     }
 
@@ -2070,6 +2090,30 @@ CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
     AsyncFileReadObject(load->m_asyncObject, 0);
 
     return load;
+}
+
+bool CM2Shared::LowPrioritySequenceChainValid(uint16_t sequenceIndex) {
+    const uint32_t count = this->m_data->m_sequences.m_count;
+    bool valid = sequenceIndex < count;
+    uint32_t index = sequenceIndex;
+    uint32_t steps = 0;
+
+    while (valid && (this->m_data->m_sequences[index].m_flags & 0x40)) {
+        index = this->m_data->m_sequences[index].m_aliasNext;
+        valid = index < count && ++steps <= count;
+    }
+
+    if (valid) {
+        index = sequenceIndex;
+        steps = 0;
+
+        do {
+            index = this->m_data->m_sequences[index].m_aliasNext;
+            valid = index < count && ++steps <= count;
+        } while (valid && index != sequenceIndex);
+    }
+
+    return valid;
 }
 
 // VERIFY: 554f14ce auto

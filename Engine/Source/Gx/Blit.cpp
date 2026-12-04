@@ -242,6 +242,10 @@ uint32_t CalcRowStride(BlitFormat format, uint32_t width, uint32_t height) {
     // STATIC: 0x00AD906C
     static const uint32_t PIXELS_PER_BLOCK_SHIFT[BlitFormats_Last] = { 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0 };
 
+    if (static_cast<uint32_t>(format) >= BlitFormats_Last) {
+        return 0;
+    }
+
     if (format >= BlitFormat_Dxt1 && format <= BlitFormat_Dxt5) {
         if (width == 6 * height) {
             width = 6 * (height > 4 ? height : 4);
@@ -842,6 +846,10 @@ int32_t Blit(const C2iVector& size, BlitAlpha alpha, const void* in, uint32_t in
     if (!initBlit) {
         InitBlit();
         initBlit = 1;
+    }
+
+    if (static_cast<uint32_t>(inFormat) >= BlitFormats_Last || static_cast<uint32_t>(outFormat) >= BlitFormats_Last || static_cast<uint32_t>(alpha) >= BlitAlphas_Last) {
+        return 0;
     }
 
     BLIT_FUNCTION blit = s_blits[inFormat][outFormat][alpha];
