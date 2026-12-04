@@ -366,6 +366,10 @@ HTEXTFONT TextBlockGenerateFont(const char* fontName, uint32_t fontFlags, float 
         gxFlags |= 0x8;
     }
 
+    if (fontFlags & TEXTBLOCK_FONT_FLAG_HIGH_RESOLUTION) {
+        gxFlags |= GXU_FONT_FLAG_LINEAR_FILTER | GXU_FONT_FLAG_HIGH_RESOLUTION;
+    }
+
     if (fontFlags & 0x2) {
         gxFlags |= 0x2;
     }

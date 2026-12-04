@@ -28,6 +28,10 @@ struct FONTHASHOBJ : public CHandleObject, public TSHashObject<FONTHASHOBJ, HASH
     virtual ~FONTHASHOBJ();
 };
 
+enum : uint32_t {
+    TEXTBLOCK_FONT_FLAG_HIGH_RESOLUTION = 0x10,
+};
+
 void TextBlockAddShadow(HTEXTBLOCK string, CImVector color, const C2Vector& offset);
 HTEXTBLOCK TextBlockCreate(HTEXTFONT font, const char* text, const CImVector& color, const C3Vector& position, float fontHeight, float blockWidth, float blockHeight, uint32_t flags, float charSpacing, float lineSpacing, float scale);
 HTEXTFONT TextBlockGenerateFont(const char* fontName, uint32_t fontFlags, float fontHeight);

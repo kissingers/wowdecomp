@@ -4,6 +4,7 @@
 #include "Engine/Source/Base/Handle.h"
 #include "Engine/Source/Gx/CGxTexFlags.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gxu/GxuFont.h"
 #include "Engine/Source/Gxu/GxuFontFont.h"
 #include "Engine/Source/Gxu/GxuFontMiscClasses.h"
 #include "Engine/Source/Gxu/GxuFontUtil.h"
@@ -11,7 +12,28 @@
 #include "Engine/Source/Storm/H/storm.h"
 
 // STATIC: 0x00C7D328
-static uint16_t s_textureData[256 * 256];
+static uint16_t s_textureData[GXU_FONT_LEGACY_ATLAS_SIZE * GXU_FONT_LEGACY_ATLAS_SIZE];
+static uint32_t s_highResolutionTextureData[GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE * GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE];
+
+uint32_t TEXTURECACHE::GetAtlasSize() const {
+    return this->m_theFace && this->m_theFace->IsHighResolution() ? GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE : GXU_FONT_LEGACY_ATLAS_SIZE;
+}
+
+static uint8_t* AcquireHighResolutionOutlineState(uint32_t bytes) {
+    static uint8_t* s_state = nullptr;
+    static uint32_t s_stateSize = 0;
+
+    if (bytes > s_stateSize) {
+        if (s_state) {
+            SMemFree(s_state, __FILE__, __LINE__, 0);
+        }
+
+        s_state = static_cast<uint8_t*>(SMemAlloc(bytes, __FILE__, __LINE__, 0));
+        s_stateSize = s_state ? bytes : 0;
+    }
+
+    return s_state;
+}
 
 // VERIFY: 7a9fdc75 manual
 // OFFSET: 0x006C8E70
@@ -336,6 +358,145 @@ void TEXTURECACHE::PasteGlyphNonOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t
 
 // VERIFY: d9c18e4c auto
 // OFFSET: 0x006C9D50
+void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_t* dest, uint32_t fontFlags) {
+    static const uint8_t s_outlineAlpha[] = { 0, 1, 1, 3, 5, 7, 9, 11, 13, 15 };
+
+    const uint8_t* source = static_cast<const uint8_t*>(data.m_data);
+    const uint32_t atlasSize = GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE;
+    const uint32_t cellHeight = this->m_theFace->m_cellHeight;
+    const uint32_t cellWidth = data.m_glyphCellWidth > atlasSize ? atlasSize : data.m_glyphCellWidth;
+    const uint32_t firstGlyphRow = data.m_yStart;
+    const bool monochrome = (fontFlags & 2) != 0;
+    const bool outlined = (fontFlags & (1 | 8)) != 0;
+    const uint32_t outlinePasses = (fontFlags & 8) ? 2 : (outlined ? 1 : 0);
+
+    // TextureCallback already zeroed the dirty band in s_highResolutionTextureData, so non-outlined
+    // glyphs only need to write non-zero pixels without clearing every cell row twice.
+    if (!outlinePasses) {
+        for (uint32_t y = 0; y < data.m_glyphHeight && firstGlyphRow + y < cellHeight; y++) {
+            uint32_t* row = dest + (firstGlyphRow + y) * atlasSize;
+
+            for (uint32_t x = 0; x < data.m_glyphWidth && x < cellWidth; x++) {
+                uint8_t value = monochrome ? static_cast<uint8_t>(((source[x >> 3] >> (7 - (x & 7))) & 1) * 0xFF) : source[x];
+
+                if (value) {
+                    row[x] = (static_cast<uint32_t>(value) << 24) | 0x00FFFFFF;
+                }
+            }
+
+            source += data.m_glyphPitch;
+        }
+
+        return;
+    }
+
+    uint8_t* state = AcquireHighResolutionOutlineState(atlasSize * cellHeight);
+
+    if (!state) {
+        return;
+    }
+
+    memset(state, 0, atlasSize * cellHeight);
+
+    for (uint32_t y = 0; y < data.m_glyphHeight && firstGlyphRow + y < cellHeight; y++) {
+        uint8_t* stateRow = state + (firstGlyphRow + y) * atlasSize;
+        uint32_t* destRow = dest + (firstGlyphRow + y) * atlasSize;
+
+        for (uint32_t x = 0; x < data.m_glyphWidth && x < cellWidth; x++) {
+            uint8_t value = monochrome ? static_cast<uint8_t>(((source[x >> 3] >> (7 - (x & 7))) & 1) * 0xFF) : source[x];
+
+            if (value) {
+                stateRow[x] = 1;
+                destRow[x] = (static_cast<uint32_t>(value) << 24) | 0x00FFFFFF;
+            }
+        }
+
+        source += data.m_glyphPitch;
+    }
+
+    for (uint32_t pass = 0; pass < outlinePasses; pass++) {
+        uint8_t value = static_cast<uint8_t>(pass + 2);
+        uint8_t mask = static_cast<uint8_t>((1 << (pass + 1)) | 1);
+
+        for (uint32_t y = 0; y < cellHeight; y++) {
+            uint8_t* row = state + y * atlasSize;
+
+            for (uint32_t x = 0; x < cellWidth; x++) {
+                if (row[x] & mask) {
+                    continue;
+                }
+
+                bool found = false;
+
+                for (int32_t dy = -1; dy <= 1 && !found; dy++) {
+                    int32_t ny = static_cast<int32_t>(y) + dy;
+
+                    if (ny < 0 || ny >= static_cast<int32_t>(cellHeight)) {
+                        continue;
+                    }
+
+                    const uint8_t* neighbour = state + ny * atlasSize;
+
+                    for (int32_t dx = -1; dx <= 1; dx++) {
+                        int32_t nx = static_cast<int32_t>(x) + dx;
+
+                        if (nx < 0 || nx >= static_cast<int32_t>(cellWidth)) {
+                            continue;
+                        }
+
+                        if (neighbour[nx] & mask) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (found) {
+                    row[x] = value;
+                }
+            }
+        }
+    }
+
+    for (uint32_t y = 0; y < cellHeight; y++) {
+        const uint8_t* stateRow = state + y * atlasSize;
+        uint32_t* destRow = dest + y * atlasSize;
+
+        for (uint32_t x = 0; x < cellWidth; x++) {
+            if (stateRow[x] < 2) {
+                continue;
+            }
+
+            uint32_t filled = 0;
+
+            for (int32_t dy = -1; dy <= 1; dy++) {
+                int32_t ny = static_cast<int32_t>(y) + dy;
+
+                if (ny < 0 || ny >= static_cast<int32_t>(cellHeight)) {
+                    continue;
+                }
+
+                const uint8_t* neighbour = state + ny * atlasSize;
+
+                for (int32_t dx = -1; dx <= 1; dx++) {
+                    int32_t nx = static_cast<int32_t>(x) + dx;
+
+                    if (nx < 0 || nx >= static_cast<int32_t>(cellWidth)) {
+                        continue;
+                    }
+
+                    if (neighbour[nx]) {
+                        filled++;
+                    }
+                }
+            }
+
+            uint32_t alpha = static_cast<uint32_t>(s_outlineAlpha[filled]) * 17;
+            destRow[x] = (alpha << 24) | 0x00FFFFFF;
+        }
+    }
+}
+
 void TEXTURECACHE::UpdateDirty() {
     if (this->m_anyDirtyGlyphs && this->m_texture) {
         CGxTex* gxTex = TextureGetGxTex(this->m_texture, 1, nullptr);
@@ -344,10 +505,11 @@ void TEXTURECACHE::UpdateDirty() {
             return;
         }
 
+        uint32_t atlasSize = this->GetAtlasSize();
         CiRect rect = this->m_dirtyRect;
 
         if (rect.minX >= rect.maxX || rect.minY >= rect.maxY) {
-            rect = CiRect(0, 0, 256, 256);
+            rect = CiRect(0, 0, static_cast<int32_t>(atlasSize), static_cast<int32_t>(atlasSize));
         }
 
         if (gxTex->m_needsUpdate) {
@@ -378,17 +540,18 @@ void TEXTURECACHE::UpdateDirty() {
 }
 
 void TEXTURECACHE::MarkDirty(const CHARCODEDESC* desc) {
+    uint32_t atlasSize = this->GetAtlasSize();
     uint32_t cellHeight = this->m_theFace ? this->m_theFace->m_cellHeight : 0;
 
     if (!desc || !cellHeight || desc->m_rowNumber >= this->m_textureRows.m_count) {
-        this->m_dirtyRect = CiRect(0, 0, 256, 256);
+        this->m_dirtyRect = CiRect(0, 0, static_cast<int32_t>(atlasSize), static_cast<int32_t>(atlasSize));
         this->m_anyDirtyGlyphs = 1;
         return;
     }
 
     uint32_t top = desc->m_rowNumber * cellHeight;
     uint32_t bottom = top + cellHeight;
-    CiRect band(static_cast<int32_t>(top), 0, static_cast<int32_t>(bottom > 256 ? 256 : bottom), 256);
+    CiRect band(static_cast<int32_t>(top), 0, static_cast<int32_t>(bottom > atlasSize ? atlasSize : bottom), static_cast<int32_t>(atlasSize));
 
     if (this->m_dirtyRect.minX >= this->m_dirtyRect.maxX || this->m_dirtyRect.minY >= this->m_dirtyRect.maxY) {
         this->m_dirtyRect = band;
@@ -409,9 +572,10 @@ void TEXTURECACHE::MarkDirty(const CHARCODEDESC* desc) {
 // OFFSET: 0x006C9D90
 CHARCODEDESC* TEXTURECACHE::AllocateNewGlyph(GLYPHBITMAPDATA* data) {
     uint32_t count = this->m_textureRows.m_count;
+    uint32_t atlasSize = this->GetAtlasSize();
 
     for (uint32_t i = 0; i < count; i++) {
-        CHARCODEDESC* desc = this->m_textureRows.m_data[i].CreateNewDesc(data, i, this->m_theFace->m_cellHeight);
+        CHARCODEDESC* desc = this->m_textureRows.m_data[i].CreateNewDesc(data, i, this->m_theFace->m_cellHeight, atlasSize);
 
         if (desc) {
             return desc;
@@ -429,8 +593,11 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
     }
 
     TEXTURECACHE* cache = static_cast<TEXTURECACHE*>(userArg);
+    CGxFont* font = cache->m_theFace;
+    const bool highResolution = font && font->IsHighResolution();
+    const uint32_t atlasSize = highResolution ? GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE : GXU_FONT_LEGACY_ATLAS_SIZE;
 
-    CiRect rect(0, 0, 256, 256);
+    CiRect rect(0, 0, static_cast<int32_t>(atlasSize), static_cast<int32_t>(atlasSize));
     CGxTex* gxTex = cache->m_texture ? cache->m_texture->m_gxTex : nullptr;
 
     if (gxTex && gxTex->m_updateRect.minX < gxTex->m_updateRect.maxX && gxTex->m_updateRect.minY < gxTex->m_updateRect.maxY) {
@@ -444,34 +611,37 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
             rect.minY = 0;
         }
 
-        if (rect.maxX > 256) {
-            rect.maxX = 256;
+        if (rect.maxX > static_cast<int32_t>(atlasSize)) {
+            rect.maxX = static_cast<int32_t>(atlasSize);
         }
 
-        if (rect.maxY > 256) {
-            rect.maxY = 256;
+        if (rect.maxY > static_cast<int32_t>(atlasSize)) {
+            rect.maxY = static_cast<int32_t>(atlasSize);
         }
     }
 
     if (rect.minX >= rect.maxX || rect.minY >= rect.maxY) {
-        rect = CiRect(0, 0, 256, 256);
+        rect = CiRect(0, 0, static_cast<int32_t>(atlasSize), static_cast<int32_t>(atlasSize));
     }
 
     const uint32_t clearWidth = static_cast<uint32_t>(rect.maxX - rect.minX);
 
     for (int32_t y = rect.minY; y < rect.maxY; y++) {
-        memset(&s_textureData[static_cast<size_t>(y) * 256 + rect.minX], 0, clearWidth * sizeof(uint16_t));
+        if (highResolution) {
+            memset(&s_highResolutionTextureData[static_cast<size_t>(y) * atlasSize + rect.minX], 0, clearWidth * sizeof(uint32_t));
+        } else {
+            memset(&s_textureData[static_cast<size_t>(y) * atlasSize + rect.minX], 0, clearWidth * sizeof(uint16_t));
+        }
     }
 
     for (uint32_t row = cache->m_textureRows.m_count; row > 0; row--) {
         TEXTURECACHEROW& cacheRow = cache->m_textureRows.m_data[row - 1];
 
         for (CHARCODEDESC* glyph = cacheRow.m_glyphlist.Head(); glyph; glyph = cacheRow.m_glyphlist.Next(glyph)) {
-            if (!cache->m_texture || !cache->m_theFace || !cache->m_theFace->m_cellHeight) {
+            if (!cache->m_texture || !font || !font->m_cellHeight) {
                 continue;
             }
 
-            CGxFont* font = cache->m_theFace;
             int32_t cellTop = static_cast<int32_t>(glyph->m_rowNumber * font->m_cellHeight);
             int32_t cellBottom = cellTop + static_cast<int32_t>(font->m_cellHeight);
             int32_t cellLeft = static_cast<int32_t>(glyph->m_glyphStartPixel);
@@ -481,7 +651,14 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
                 continue;
             }
 
-            uint16_t* dest = &s_textureData[glyph->m_glyphStartPixel + ((glyph->m_rowNumber * font->m_cellHeight) << 8)];
+            size_t offset = static_cast<size_t>(glyph->m_glyphStartPixel) + static_cast<size_t>(glyph->m_rowNumber * font->m_cellHeight) * atlasSize;
+
+            if (highResolution) {
+                cache->PasteGlyphHighResolution(glyph->m_bitmapData, &s_highResolutionTextureData[offset], font->m_fontFlags);
+                continue;
+            }
+
+            uint16_t* dest = &s_textureData[offset];
 
             if (font->m_fontFlags & 1) {
                 if (font->m_fontFlags & 2) {
@@ -497,28 +674,36 @@ void TEXTURECACHE::TextureCallback(EGxTexCommand command, uint32_t width, uint32
         }
     }
 
-    texelStrideInBytes = 512;
-    texels = s_textureData;
+    if (highResolution) {
+        texelStrideInBytes = atlasSize * sizeof(uint32_t);
+        texels = s_highResolutionTextureData;
+    } else {
+        texelStrideInBytes = atlasSize * sizeof(uint16_t);
+        texels = s_textureData;
+    }
 }
 
 // VERIFY: 0f656a97 auto
 // OFFSET: 0x006CA050
-void TEXTURECACHE::CreateTexture(int32_t filter) {
+void TEXTURECACHE::CreateTexture(int32_t filter, bool highResolution) {
     CGxTexFlags flags(static_cast<EGxTexFilter>(filter != 0), 0, 0, 0, 0, 0, 1, 0, 0, 0);
-    this->m_texture = TextureCreate(256, 256, GxTex_Argb4444, GxTex_Argb4444, flags, this, TEXTURECACHE::TextureCallback, "GxuFont", 0);
+    EGxTexFormat format = highResolution ? GxTex_Argb8888 : GxTex_Argb4444;
+    uint32_t atlasSize = highResolution ? GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE : GXU_FONT_LEGACY_ATLAS_SIZE;
+    this->m_texture = TextureCreate(atlasSize, atlasSize, format, format, flags, this, TEXTURECACHE::TextureCallback, "GxuFont", 0);
 }
 
 // VERIFY: ba005b39 manual
 // OFFSET: 0x006CA130
 void TEXTURECACHE::Initialize(CGxFont* face, uint32_t cellHeight) {
     this->m_theFace = face;
-    uint32_t rows = 256 / cellHeight;
+    uint32_t atlasSize = this->GetAtlasSize();
+    uint32_t rows = atlasSize / cellHeight;
     this->m_textureRows.SetCount(rows);
     this->m_dirtyRect = CiRect();
     this->m_anyDirtyGlyphs = 0;
 
     for (uint32_t i = 0; i < rows; i++) {
-        this->m_textureRows.m_data[i].m_widestFreeSlot = 256;
+        this->m_textureRows.m_data[i].m_widestFreeSlot = atlasSize;
     }
 }
 

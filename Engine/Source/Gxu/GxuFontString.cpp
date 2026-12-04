@@ -271,7 +271,13 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
         parseInfo.m_hyperlink.m_right = pos.x;
     }
 
-    static CRect pixelAdjustments = { 1.0f / 512.0f, 1.0f / 512.0f, -1.0f / 512.0f, -1.0f / 512.0f };
+    static CRect pixelAdjustments = { 1.0f / (2.0f * GXU_FONT_LEGACY_ATLAS_SIZE), 1.0f / (2.0f * GXU_FONT_LEGACY_ATLAS_SIZE), -1.0f / (2.0f * GXU_FONT_LEGACY_ATLAS_SIZE), -1.0f / (2.0f * GXU_FONT_LEGACY_ATLAS_SIZE) };
+    static CRect highResolutionPixelAdjustments = {
+        1.0f / (2.0f * GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE),
+        1.0f / (2.0f * GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE),
+        -1.0f / (2.0f * GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE),
+        -1.0f / (2.0f * GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE),
+    };
 
     float step = 0.0f;
     float x = 0.0f;
@@ -495,12 +501,25 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
                     vert.m_vc.z = pos.z;
                     vert.m_tc.x = 0.0f;
                     vert.m_tc.y = 0.0f;
-                    vert.m_vc.x = this->m_currentFace->GetGlyphBearing(desc, (flags >> 7) & 1, this->m_currentFontHeight) + pos.x;
+                    float bearing = this->m_currentFace->GetGlyphBearing(desc, (flags >> 7) & 1, this->m_currentFontHeight);
+                    const bool highResolutionFace = this->m_currentFace->IsHighResolution();
+                    const bool highResolution = highResolutionFace && !(flags & 0x80);
+
+                    if (highResolution) {
+                        bearing *= scale;
+                    }
+
+                    vert.m_vc.x = bearing + pos.x;
 
                     float width = desc->m_bitmapData.m_glyphCellWidth * scale;
 
                     if (!(this->m_flags & 0x80)) {
                         width = floor(width);
+                    }
+
+                    if (highResolution) {
+                        vert.m_vc.x = floor(vert.m_vc.x + 0.5f);
+                        width = floor(width + 0.5f);
                     }
 
                     if (this->m_currentFace->m_fontFlags & 8) {
@@ -510,6 +529,10 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
                     }
 
                     vert.m_vc.y = desc->m_bitmapData.m_yOffset * scale + vert.m_vc.y;
+
+                    if (highResolution) {
+                        vert.m_vc.y = floor(vert.m_vc.y + 0.5f);
+                    }
 
                     uint32_t vertIndex = textLine->m_verts.Add(4, 0, &vert);
                     VERT* verts = &textLine->m_verts.m_data[vertIndex];
@@ -527,11 +550,12 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
 
                     CRect coords = desc->m_bitmapData.m_textureCoords;
 
-                    if (this->m_flags & 0x80) {
-                        coords.minY = coords.minY + pixelAdjustments.minY;
-                        coords.minX = coords.minX + pixelAdjustments.minX;
-                        coords.maxY = coords.maxY + pixelAdjustments.maxY;
-                        coords.maxX = coords.maxX + pixelAdjustments.maxX;
+                    if ((this->m_flags & 0x80) || highResolutionFace) {
+                        const CRect& adjustments = highResolutionFace ? highResolutionPixelAdjustments : pixelAdjustments;
+                        coords.minY = coords.minY + adjustments.minY;
+                        coords.minX = coords.minX + adjustments.minX;
+                        coords.maxY = coords.maxY + adjustments.maxY;
+                        coords.maxX = coords.maxX + adjustments.maxX;
                     }
 
                     verts[2].m_tc.y = coords.maxY;
@@ -623,6 +647,17 @@ int32_t CGxString::Initialize(float fontHeight, const C3Vector& position, float 
     this->m_currentFontHeight = this->m_requestedFontHeight > minHeight ? this->m_requestedFontHeight : minHeight;
 
     return 1;
+}
+
+void CGxString::UpdateSize(float fontHeight, float blockWidth, float blockHeight) {
+    this->m_blockWidth = blockWidth;
+    this->m_blockHeight = blockHeight;
+    this->m_requestedFontHeight = fontHeight;
+
+    double minHeight = 2.0 / g_heightPixels;
+    this->m_currentFontHeight = this->m_requestedFontHeight > minHeight ? this->m_requestedFontHeight : minHeight;
+
+    this->ClearInstanceData();
 }
 
 // VERIFY: 45504676 manual

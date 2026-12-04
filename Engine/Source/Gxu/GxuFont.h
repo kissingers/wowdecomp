@@ -27,6 +27,15 @@ extern const int32_t g_quotedCodeLengths[NUM_QUOTEDCODES];
 extern TSList<CGxString, TSGetLink<CGxString> > g_strings;
 extern uint32_t g_widthPixels;
 
+enum : uint32_t {
+    GXU_FONT_FLAG_LINEAR_FILTER = 0x4,
+    GXU_FONT_FLAG_HIGH_RESOLUTION = 0x10,
+};
+
+static constexpr uint32_t GXU_FONT_HIGH_RESOLUTION_ATLAS_SIZE = 512;
+static constexpr uint32_t GXU_FONT_HIGH_RESOLUTION_PADDING = 1;
+static constexpr uint32_t GXU_FONT_LEGACY_ATLAS_SIZE = 256;
+
 QUOTEDCODE GxuDetermineQuotedCode(const char* text, int32_t& advance, CImVector* color, uint32_t flags, uint32_t& wide);
 void GxuFontAddShadow(CGxString* string, const CImVector& color, const C2Vector& offset);
 int32_t GxuFontAddToBatch(CGxStringBatch* batch, CGxString* string);

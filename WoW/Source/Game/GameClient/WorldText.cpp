@@ -15,6 +15,8 @@
 #include "Engine/Source/Gx/Types.h"
 #include "Engine/Source/Gxu/Gxu.h"
 #include "Engine/Source/Gxu/GxuFont.h"
+#include "Engine/Source/Gxu/GxuFontFont.h"
+#include "Engine/Source/Gxu/GxuFontUtil.h"
 #include "Engine/Source/Gxu/Types.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "Engine/Source/Services/TextBlock.h"
@@ -79,6 +81,13 @@ static CGxStringBatch* s_worldTextBatch;
 // STATIC: 0x00D380CC
 static HTEXTFONT s_worldTextFont;
 
+// Geometric pixel-height ladder for high-resolution combat text atlases. Keeps normal hits
+// and critical hits near native 1:1 rasterization across 1080p/1440p/4K while bounding active
+// 512x512 ARGB8888 pages and texture-batch state switches during combat.
+static constexpr uint32_t s_worldTextBucketPixels[] = { 16, 20, 26, 32, 40, 52, 64, 80, 104, 128, 160, 192, 224, 256 };
+static constexpr uint32_t s_numWorldTextBuckets = sizeof(s_worldTextBucketPixels) / sizeof(s_worldTextBucketPixels[0]);
+static HTEXTFONT s_worldTextFonts[s_numWorldTextBuckets];
+
 // STATIC: 0x00D380D0
 static CTexture* s_pvpRankTextures[15];
 
@@ -128,16 +137,61 @@ float WorldTextGetAscendDistance(uint32_t type) {
     return s_worldTextTypes[type].m_ascendDistance;
 }
 
+static uint32_t WorldTextBucketForHeight(float fontHeightDdc) {
+    float pixels = ScreenToPixelHeight(0, DDCToNDCHeight(fontHeightDdc));
+    uint32_t bucket = 0;
+
+    while (bucket + 1 < s_numWorldTextBuckets) {
+        float current = static_cast<float>(s_worldTextBucketPixels[bucket]);
+        float next = static_cast<float>(s_worldTextBucketPixels[bucket + 1]);
+
+        if (pixels - current <= next - pixels) {
+            break;
+        }
+
+        bucket++;
+    }
+
+    return bucket;
+}
+
+static HTEXTFONT WorldTextGetFontForHeight(float fontHeightDdc) {
+    uint32_t bucket = WorldTextBucketForHeight(fontHeightDdc);
+    HTEXTFONT& font = s_worldTextFonts[bucket];
+
+    if (font) {
+        CGxFont* fontPtr = TextBlockGetFontPtr(font);
+
+        if (!fontPtr || fontPtr->GetPixelSize() != s_worldTextBucketPixels[bucket]) {
+            HandleClose(reinterpret_cast<HOBJECT>(font));
+            font = nullptr;
+        }
+    }
+
+    if (!font) {
+        const char* fontName = FrameScript_GetText("DAMAGE_TEXT_FONT", -1, GENDER_NOT_APPLICABLE);
+        uint32_t screenHeight = g_heightPixels ? g_heightPixels : 1u;
+        float bucketDdc = NDCToDDCHeight(static_cast<float>(s_worldTextBucketPixels[bucket]) / static_cast<float>(screenHeight));
+        font = TextBlockGenerateFont(fontName, TEXTBLOCK_FONT_FLAG_HIGH_RESOLUTION, bucketDdc);
+    }
+
+    return font ? font : s_worldTextFont;
+}
+
 // VERIFY: 271233c4 auto
 // OFFSET: 0x007E66F0
 void WORLDTEXTSTRING::RecreateString() {
-    if (this->m_string) {
-        GxuFontDestroyString(this->m_string);
+    CGxFont* font = TextBlockGetFontPtr(WorldTextGetFontForHeight(this->m_fontHeight));
+
+    if (!font) {
+        if (this->m_string) {
+            GxuFontDestroyString(this->m_string);
+            this->m_string = nullptr;
+        }
+
+        return;
     }
 
-    this->m_string = nullptr;
-
-    CGxFont* font = TextBlockGetFontPtr(s_worldTextFont);
     float fontHeight = DDCToNDCHeight(this->m_fontHeight);
 
     C2Vector shadow;
@@ -152,13 +206,32 @@ void WORLDTEXTSTRING::RecreateString() {
         shadow.x = s_shadowOffset.x;
     }
 
-    float extent;
-    GxuFontGetTextExtent(font, this->m_text, SStrLen(this->m_text), fontHeight, &extent, shadow.x, 1.0f, 0.0f, 0);
-    float textHeight = GxuFontGetWrappedTextHeight(font, this->m_text, fontHeight, extent, shadow, 1.0f, 0.0f, 0);
+    const uint32_t textLen = static_cast<uint32_t>(SStrLen(this->m_text));
+    const bool hasEscapes = SStrChr(this->m_text, '|') != nullptr;
+    const bool hasNewline = SStrChr(this->m_text, '\n') != nullptr;
 
-    C3Vector position(0.0f, 0.0f, 1.0f);
-    GxuFontCreateString(font, this->m_text, fontHeight, position, extent, textHeight, 0.0f, this->m_string, GxVJ_Bottom, GxHJ_Left, 0, this->m_color, 0.0f, 1.0f);
-    GxuFontAddToBatch(s_worldTextBatch, this->m_string);
+    float extent;
+    GxuFontGetTextExtent(font, this->m_text, textLen, fontHeight, &extent, shadow.x, 1.0f, 0.0f, 0);
+    float textHeight = (!hasEscapes && !hasNewline) ? fontHeight : GxuFontGetWrappedTextHeight(font, this->m_text, fontHeight, extent, shadow, 1.0f, 0.0f, 0);
+
+    if (this->m_string && this->m_string->m_currentFace == font) {
+        // Same atlas bucket during crit zoom animation: update bounds in place instead of
+        // destroying and re-allocating CGxString + relinking into the render batch.
+        this->m_string->UpdateSize(fontHeight, extent, textHeight);
+    } else {
+        if (this->m_string) {
+            GxuFontDestroyString(this->m_string);
+        }
+
+        this->m_string = nullptr;
+
+        C3Vector position(0.0f, 0.0f, 1.0f);
+        // Flag 0x8 marks uniform-color text so per-frame fade-in/out color updates do not
+        // invalidate glyph geometry or allocate per-character color arrays.
+        const uint32_t stringFlags = hasEscapes ? 0u : 8u;
+        GxuFontCreateString(font, this->m_text, fontHeight, position, extent, textHeight, 0.0f, this->m_string, GxVJ_Bottom, GxHJ_Left, stringFlags, this->m_color, 0.0f, 1.0f);
+        GxuFontAddToBatch(s_worldTextBatch, this->m_string);
+    }
 
     this->m_halfWidth = extent * 0.5f;
     this->m_halfHeight = 0.5f * textHeight;
@@ -224,6 +297,13 @@ void WORLDTEXTSTRING::CalculateNewColor(uint32_t elapsed) {
 void WorldTextShutdown() {
     if (s_worldTextFont) {
         HandleClose(reinterpret_cast<HOBJECT>(s_worldTextFont));
+    }
+
+    for (uint32_t i = 0; i < s_numWorldTextBuckets; i++) {
+        if (s_worldTextFonts[i]) {
+            HandleClose(reinterpret_cast<HOBJECT>(s_worldTextFonts[i]));
+            s_worldTextFonts[i] = nullptr;
+        }
     }
 
     s_freeStrings.Clear(typeid(WORLDTEXTSTRING).raw_name(), SLOG_OBJECT, 1);
@@ -578,7 +658,7 @@ void WorldTextRenderBatch() {
 // OFFSET: 0x007E7BB0
 void WorldTextInitialize() {
     const char* fontName = FrameScript_GetText("DAMAGE_TEXT_FONT", -1, GENDER_NOT_APPLICABLE);
-    s_worldTextFont = TextBlockGenerateFont(fontName, 0, DDCToNDCHeight(0.018333333f));
+    s_worldTextFont = TextBlockGenerateFont(fontName, TEXTBLOCK_FONT_FLAG_HIGH_RESOLUTION, DDCToNDCHeight(0.018333333f));
     s_worldTextBatch = GxuFontCreateBatch(false, false);
 
     CStatus status;

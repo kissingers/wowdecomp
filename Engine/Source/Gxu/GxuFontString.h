@@ -103,6 +103,7 @@ struct CGxString : public TSLinkedNode<CGxString> {
     void SetStringPosition(const C3Vector& position);
     void TexturePageEvicted(uint32_t texturePage);
     void Tick();
+    void UpdateSize(float fontHeight, float blockWidth, float blockHeight);
     void WriteGeometry(CGxVertexPCT* buf, int32_t texturePage, int32_t vertIndex, int32_t numVerts) const;
 };
 

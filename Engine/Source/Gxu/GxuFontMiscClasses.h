@@ -46,7 +46,7 @@ struct CHARCODEDESC : public TSHashObject<CHARCODEDESC, HASHKEY_NONE> {
     /* 0038 */ GLYPHBITMAPDATA m_bitmapData;
 
     CHARCODEDESC();
-    void GenerateTextureCoords(uint32_t rowNumber, uint32_t cellHeight);
+    void GenerateTextureCoords(uint32_t rowNumber, uint32_t cellHeight, uint32_t atlasSize);
     uint32_t GapToPrevious();
 };
 
@@ -97,8 +97,8 @@ struct TEXTURECACHEROW {
     /* 0004 */ TSExplicitList<CHARCODEDESC, offsetof(CHARCODEDESC, m_textureRowLink)> m_glyphlist;
 
     TEXTURECACHEROW();
-    CHARCODEDESC* CreateNewDesc(GLYPHBITMAPDATA* data, uint32_t rowNumber, uint32_t cellHeight);
-    void EvictGlyph(CHARCODEDESC* desc, CGxFont* font);
+    CHARCODEDESC* CreateNewDesc(GLYPHBITMAPDATA* data, uint32_t rowNumber, uint32_t cellHeight, uint32_t atlasSize);
+    void EvictGlyph(CHARCODEDESC* desc, CGxFont* font, uint32_t atlasSize);
 };
 
 struct TEXTURECACHE {
@@ -116,10 +116,12 @@ struct TEXTURECACHE {
     TEXTURECACHE();
     ~TEXTURECACHE();
     CHARCODEDESC* AllocateNewGlyph(GLYPHBITMAPDATA* data);
-    void CreateTexture(int32_t filter);
+    void CreateTexture(int32_t filter, bool highResolution);
     void Destroy();
+    uint32_t GetAtlasSize() const;
     void Initialize(CGxFont* face, uint32_t cellHeight);
     void MarkDirty(const CHARCODEDESC* desc);
+    void PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_t* dest, uint32_t fontFlags);
     void PasteGlyphNonOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* dest);
     void PasteGlyphNonOutlinedMonochrome(const GLYPHBITMAPDATA& data, uint16_t* dest);
     void PasteGlyphOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* dest);
