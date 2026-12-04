@@ -53,6 +53,9 @@ class CM2SceneRender {
     /* 00B0 */ CShaderEffect* m_projectedModAddEffect;
     /* 00B4 */ CShaderEffect* m_projectedModAddUnlitEffect;
     /* 00B8 */ M2Material m_defaultMaterial;
+#ifdef WOWDECOMP_ARCH_64
+    bool m_projInvValid;
+#endif
 
     static void EndFixed();
     static int32_t LightingColorsMatch(const CM2Lighting* a, const CM2Lighting* b);

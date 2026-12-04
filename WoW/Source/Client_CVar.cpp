@@ -2,6 +2,9 @@
 #include <cstdlib>
 #include <cstring>
 #include "Client.h"
+#ifdef WOWDECOMP_ARCH_64
+#include "Engine/Source/Base/JobSystem.h"
+#endif
 #include "Engine/Source/BlizzardCore/Source/Packages/Streaming/Streaming.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/ConsoleBase/ConsoleCommand.h"
@@ -37,6 +40,9 @@ static CVar* s_M2BatchDoodadsVar;
 
 // STATIC: 0x00B2F00C
 static CVar* s_M2UseThreadsVar;
+#ifdef WOWDECOMP_ARCH_64
+static CVar* s_renderWorkerThreadsVar;
+#endif
 
 // STATIC: 0x00B2F010
 static CVar* s_M2UseClipPlanesVar;
@@ -505,11 +511,15 @@ bool UIFasterCallback(CVar* var, const char* oldValue, const char* value, void* 
 // VERIFY: 1cb25927 auto
 // OFFSET: 0x004022E0
 bool ProcessAffinityMaskCallback(CVar* var, const char* oldValue, const char* value, void* arg) {
-    uint32_t maxMask = 0xFFFFFFFF >> (32 - OsGetNumberOfProcessors());
-    uint32_t mask = atol(value);
+    const uint32_t numProcs = OsGetNumberOfProcessors();
+    const uintptr_t maxMask = (numProcs >= sizeof(uintptr_t) * 8)
+        ? ~static_cast<uintptr_t>(0)
+        : ((static_cast<uintptr_t>(1) << numProcs) - 1);
+    const uintptr_t mask = static_cast<uintptr_t>(strtoull(value, nullptr, 10));
 
     if (mask > maxMask) {
-        ConsolePrintf("Specified mask %08x is greater than the maximum allowable value of %08x", mask, maxMask);
+        ConsolePrintf("Specified mask %08llx is greater than the maximum allowable value of %08llx",
+            static_cast<unsigned long long>(mask), static_cast<unsigned long long>(maxMask));
         return false;
     }
 
@@ -691,12 +701,29 @@ void AsyncFileReadRegisterCVars() {
     AsyncFileReadInitialize(s_cvAsyncThreadSleep->m_intValue, s_cvAsyncHandlerTimeout->m_intValue);
 }
 
+#ifdef WOWDECOMP_ARCH_64
+static bool RenderWorkerThreadsCallback(CVar* var, const char* oldValue, const char* value, void* arg) {
+    int32_t requested = SStrToInt(value);
+    if (requested < -1 || requested > 16) {
+        ConsoleWrite("renderWorkerThreads valid range: -1 (auto), 0 (off), 1..16", DEFAULT_COLOR);
+        return false;
+    }
+
+    RenderJobSystem::SetWorkerCount(requested);
+    return true;
+}
+#endif
+
 // VERIFY: 8ac33977 auto
 // OFFSET: 0x00402760
 uint32_t GetM2CvarFlags() {
     s_M2UseZFillVar = CVar::Register("M2UseZFill", "z-fill transparent objects", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2UseClipPlanesVar = CVar::Register("M2UseClipPlanes", "use clip planes for sorting transparent objects", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2UseThreadsVar = CVar::Register("M2UseThreads", "multithread model animations", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+#ifdef WOWDECOMP_ARCH_64
+    s_renderWorkerThreadsVar = CVar::Register("renderWorkerThreads", "parallel render worker threads (-1=auto, 0=off, 1..16)", 0, "-1", RenderWorkerThreadsCallback, CATEGORY_GRAPHICS, false, nullptr, false);
+    RenderJobSystem::SetWorkerCount(s_renderWorkerThreadsVar->m_intValue);
+#endif
     s_M2BatchDoodadsVar = CVar::Register("M2BatchDoodads", "combine doodads to reduce batch count", 0, "1", BatchDoodadsCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2BatchParticlesVar = CVar::Register("M2BatchParticles", "combine particle emitters to reduce batch count", 0, "1", BatchParticlesCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2ForceAdditiveParticleSortVar = CVar::Register("M2ForceAdditiveParticleSort", "force all particles to sort as though they were additive", 0, "0", ForceAdditiveParticleSortCallback, CATEGORY_GRAPHICS, false, nullptr, false);

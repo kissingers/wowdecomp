@@ -2913,6 +2913,16 @@ void CM2Model::RenderBatchShadowMap(int32_t untextured, M2Batch* batch, const CM
 
                     const C44Matrix* bone = &boneMatrices[boneIndex];
 
+#ifdef WOWDECOMP_ARCH_64
+                    __m128 r0 = _mm_loadu_ps(&bone->a0);
+                    __m128 r1 = _mm_loadu_ps(&bone->b0);
+                    __m128 r2 = _mm_loadu_ps(&bone->c0);
+                    __m128 r3 = _mm_loadu_ps(&bone->d0);
+                    _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+                    _mm_storeu_ps(constants + 0, r0);
+                    _mm_storeu_ps(constants + 4, r1);
+                    _mm_storeu_ps(constants + 8, r2);
+#else
                     constants[0] = bone->a0;
                     constants[1] = bone->b0;
                     constants[2] = bone->c0;
@@ -2925,6 +2935,7 @@ void CM2Model::RenderBatchShadowMap(int32_t untextured, M2Batch* batch, const CM
                     constants[9] = bone->b2;
                     constants[10] = bone->c2;
                     constants[11] = bone->d2;
+#endif
                     constants += 12;
                     registers += 3;
                 }

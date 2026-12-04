@@ -119,6 +119,9 @@ class CM2Scene {
     void PurgeModelCache();
     void Release();
     void SelectLights(CM2Lighting* lighting);
+#ifdef WOWDECOMP_ARCH_64
+    void SelectLightsReadOnly(CM2Lighting* lighting) const;
+#endif
     void SetFloat18(float value);
     void SetProjectPositionCallback(int32_t (*callback)(const C3Vector&, float&, void*), void* param);
     void SetProjectTextureCallback(void (*callback)(const CAaBox&, const CImVector&, int32_t, void*, int32_t), void* param);

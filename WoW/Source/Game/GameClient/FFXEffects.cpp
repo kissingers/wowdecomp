@@ -468,7 +468,7 @@ void PassNetherBlur::Execute() {
         for (uint32_t i = 0; i < 36; i++) {
             uint32_t bits = (CRandom::uint32_(this->m_seed) & 0x7FFFFF) | 0x3F800000;
             float random = *reinterpret_cast<float*>(&bits) - 1.0f;
-            this->m_noiseTables[2][i] = static_cast<float>(fmod(random + random - 1.0f, 1.0));
+            this->m_noiseTables[2][i] = fmodf(random + random - 1.0f, 1.0f);
         }
     }
 
@@ -478,7 +478,8 @@ void PassNetherBlur::Execute() {
 
     this->m_noiseBlend = elapsed * 1.5f + this->m_noiseBlend;
 
-    FFX::SetupGx(this->m_output);
+    const bool sameSize = (FFX::s_quart[1].m_size.x == this->m_output->m_size.x && FFX::s_quart[1].m_size.y == this->m_output->m_size.y);
+    FFX::SetupGx(sameSize ? &FFX::s_quart[1] : this->m_output);
 
     if (!FFX::s_useRECT) {
         FFX::SetupGeo_Grid(this->m_output->m_size, this->m_inputs[0]->m_size, this->m_inputs[0]->m_texSize, FFX::s_gridPos, FFX::s_gridTex, 6, this->m_flip);
@@ -513,16 +514,19 @@ void PassNetherBlur::Execute() {
     float convergence = g_theGxDevicePtr->StereoGetConvergence();
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 2, &convergence, 1);
 
-    CGxTex* target = TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr);
+    CGxTex* quartTex = TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr);
     GxRsSet(GxRs_ScissorTest, 0);
-    g_theGxDevicePtr->DeviceSetRenderTarget(GxBuffers_Color, target, 0);
-    GxXformSetViewport(0.0f, static_cast<float>(FFX::s_quart[1].m_size.x) / FFX::s_quart[1].m_texSize.x, 0.0f, static_cast<float>(FFX::s_quart[1].m_size.y) / FFX::s_quart[1].m_texSize.y, 0.0f, 1.0f);
+    if (!sameSize) {
+        g_theGxDevicePtr->DeviceSetRenderTarget(GxBuffers_Color, quartTex, 0);
+        GxXformSetViewport(0.0f, static_cast<float>(FFX::s_quart[1].m_size.x) / FFX::s_quart[1].m_texSize.x, 0.0f, static_cast<float>(FFX::s_quart[1].m_size.y) / FFX::s_quart[1].m_texSize.y, 0.0f, 1.0f);
+    }
     GxSceneClear(GxBufferBit_Color, CImVector(0xFF, 0xFF, 0xFF, 0xFF));
 
-    g_theGxDevicePtr->RsSet(GxRs_Texture0, TextureGetGxTex(this->m_inputs[0]->m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture1, TextureGetGxTex(this->m_inputs[0]->m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture2, TextureGetGxTex(this->m_inputs[0]->m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture3, TextureGetGxTex(this->m_inputs[0]->m_texture, 1, nullptr));
+    CGxTex* inputTex = TextureGetGxTex(this->m_inputs[0]->m_texture, 1, nullptr);
+    g_theGxDevicePtr->RsSet(GxRs_Texture0, inputTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture1, inputTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture2, inputTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture3, inputTex);
 
     if (FFX::s_useRECT) {
         FFX::SetupGeo_Grid(FFX::s_quart[1].m_size, this->m_inputs[0]->m_size, this->m_inputs[0]->m_texSize, FFX::s_gridPos, FFX::s_gridTex, 6, this->m_flip);
@@ -531,16 +535,16 @@ void PassNetherBlur::Execute() {
 
     g_theGxDevicePtr->Draw(&FFX::s_gridBatch, 1);
 
-    target = TextureGetGxTex(this->m_output->m_texture, 1, nullptr);
+    CGxTex* target = TextureGetGxTex(this->m_output->m_texture, 1, nullptr);
     GxRsSet(GxRs_ScissorTest, 0);
     g_theGxDevicePtr->DeviceSetRenderTarget(GxBuffers_Color, target, 0);
     GxXformSetViewport(0.0f, static_cast<float>(this->m_output->m_size.x) / this->m_output->m_texSize.x, 0.0f, static_cast<float>(this->m_output->m_size.y) / this->m_output->m_texSize.y, 0.0f, 1.0f);
     GxSceneClear(GxBufferBit_Color, CImVector(0xFF, 0xFF, 0xFF, 0xFF));
 
-    g_theGxDevicePtr->RsSet(GxRs_Texture0, TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture1, TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture2, TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr));
-    g_theGxDevicePtr->RsSet(GxRs_Texture3, TextureGetGxTex(FFX::s_quart[1].m_texture, 1, nullptr));
+    g_theGxDevicePtr->RsSet(GxRs_Texture0, quartTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture1, quartTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture2, quartTex);
+    g_theGxDevicePtr->RsSet(GxRs_Texture3, quartTex);
 
     if (FFX::s_useRECT) {
         constants[0] = 0.0f;

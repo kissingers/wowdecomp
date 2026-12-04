@@ -4,6 +4,9 @@
 #include <cstring>
 #include <malloc.h>
 #include <new>
+#ifdef WOWDECOMP_ARCH_64
+#include <intrin.h>
+#endif
 #include "Engine/Source/Gx/CGxDeviceOpenGL/CGxDeviceOpenGl.h"
 #include "Engine/Source/Gx/CGxDeviceOpenGL/CGxVboBroker1.h"
 #include "Engine/Source/Gx/CGxDeviceOpenGL/Types.h"
@@ -4541,6 +4544,10 @@ void CGxDeviceOpenGl::ShaderConstantsSet(EGxShTarget target, uint32_t index, con
             dest[1] = constants[1];
             dest[2] = constants[2];
             dest[3] = constants[3];
+#ifdef WOWDECOMP_ARCH_64
+            const uint32_t reg = index + i;
+            shadow.dirtyMask[reg >> 6] |= (1ULL << (reg & 63));
+#endif
             dest += 4;
             constants += 4;
         }
@@ -4575,6 +4582,9 @@ void CGxDeviceOpenGl::ShaderConstantsSet(EGxShTarget target, uint32_t index, con
         }
 
         if (changed) {
+#ifdef WOWDECOMP_ARCH_64
+            shadow.dirtyMask[i >> 6] |= (1ULL << (i & 63));
+#endif
             if (shadow.dirtyMin > i) {
                 shadow.dirtyMin = i;
             }
@@ -4995,6 +5005,9 @@ void CGxDeviceOpenGl::IShaderConstantsFlush() {
 
     vertex.dirtyMin = 255;
     vertex.dirtyMax = 0;
+#ifdef WOWDECOMP_ARCH_64
+    memset(vertex.dirtyMask, 0, sizeof(vertex.dirtyMask));
+#endif
 
     ShadowConstants& pixel = CGxDevice::s_shadowConstants[0];
 
@@ -5004,6 +5017,9 @@ void CGxDeviceOpenGl::IShaderConstantsFlush() {
 
     pixel.dirtyMax = 0;
     pixel.dirtyMin = 255;
+#ifdef WOWDECOMP_ARCH_64
+    memset(pixel.dirtyMask, 0, sizeof(pixel.dirtyMask));
+#endif
 }
 
 // VERIFY: 92b58809 auto

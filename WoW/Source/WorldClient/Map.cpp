@@ -2004,10 +2004,10 @@ void CMap::PreUpdateAreas(bool addToScene) {
     int32_t minY = CWorld::gbChunkRect.minY >> 4;
     int32_t maxX = CWorld::gbChunkRect.maxX >> 4;
     int32_t entryCount = 0;
-    // One entry per map tile (64x64 grid at most). The original used a fixed 1024 entry stack buffer,
-    // which overflows once the view distance covers more than 1024 tiles.
-    std::vector<CMapAreaEntry> entryStorage(64 * 64);
-    CMapAreaEntry* entries = entryStorage.data();
+    // One entry per map tile (64x64 grid at most). Reuse static storage to avoid a 64x64 heap
+    // allocation and zero-fill on every frame while still staying safe for large view distances.
+    static CMapAreaEntry s_areaEntries[64 * 64];
+    CMapAreaEntry* entries = s_areaEntries;
 
     CMap::ClearChunkSortList();
     CMap::ProcessChunkLiquidUpdateList();

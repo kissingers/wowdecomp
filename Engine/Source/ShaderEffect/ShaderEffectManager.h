@@ -10,6 +10,7 @@
 class CShaderEffectManager {
     public:
     static TSHashTable<CShaderEffect, HASHKEY_STRI> m_ShaderList;
+    static uint32_t s_generation;
 
     static void AddEffectFile(const char* fileName);
     static CShaderEffect* CreateEffect(const char* name);

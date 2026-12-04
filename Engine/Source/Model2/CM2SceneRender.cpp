@@ -1,5 +1,8 @@
 #include <cmath>
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <xmmintrin.h>
+#endif
 #include "Engine/Source/Model2/CM2SceneRender.h"
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
@@ -25,6 +28,40 @@ const uint32_t s_fogModes[M2BLEND_COUNT] = { 1, 1, 1, 2, 2, 3, 4 };
 
 // STATIC: 0x00AF58A8
 static C44Matrix s_identity;
+
+static inline void StoreBoneMatrix3x4(float* dst, const C44Matrix* bone) {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 r0 = _mm_loadu_ps(&bone->a0);
+    __m128 r1 = _mm_loadu_ps(&bone->b0);
+    __m128 r2 = _mm_loadu_ps(&bone->c0);
+    __m128 r3 = _mm_loadu_ps(&bone->d0);
+    _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+    _mm_storeu_ps(dst + 0, r0);
+    _mm_storeu_ps(dst + 4, r1);
+    _mm_storeu_ps(dst + 8, r2);
+#else
+    dst[0] = bone->a0;
+    dst[1] = bone->b0;
+    dst[2] = bone->c0;
+    dst[3] = bone->d0;
+    dst[4] = bone->a1;
+    dst[5] = bone->b1;
+    dst[6] = bone->c1;
+    dst[7] = bone->d1;
+    dst[8] = bone->a2;
+    dst[9] = bone->b2;
+    dst[10] = bone->c2;
+    dst[11] = bone->d2;
+#endif
+}
+
+static uint32_t s_cachedEffectGen = 0xFFFFFFFF;
+static CShaderEffect* s_cachedParticleEffect = nullptr;
+static CShaderEffect* s_cachedParticleUnlitEffect = nullptr;
+static CShaderEffect* s_cachedProjectedModModEffect = nullptr;
+static CShaderEffect* s_cachedProjectedModModUnlitEffect = nullptr;
+static CShaderEffect* s_cachedProjectedModAddEffect = nullptr;
+static CShaderEffect* s_cachedProjectedModAddUnlitEffect = nullptr;
 
 // VERIFY: 6a3520ef manual
 // OFFSET: 0x0081F330
@@ -54,12 +91,24 @@ CM2SceneRender::CM2SceneRender(CM2Scene* scene) {
     this->m_curMaterial = nullptr;
     this->m_defaultMaterial.m_flags = 0;
     this->m_defaultMaterial.m_blendMode = M2BLEND_OPAQUE;
-    this->m_particleEffect = CShaderEffectManager::GetEffect("Particle");
-    this->m_particleUnlitEffect = CShaderEffectManager::GetEffect("Particle_Unlit");
-    this->m_projectedModModEffect = CShaderEffectManager::GetEffect("Projected_ModMod");
-    this->m_projectedModModUnlitEffect = CShaderEffectManager::GetEffect("Projected_ModMod_Unlit");
-    this->m_projectedModAddEffect = CShaderEffectManager::GetEffect("Projected_ModAdd");
-    this->m_projectedModAddUnlitEffect = CShaderEffectManager::GetEffect("Projected_ModAdd_Unlit");
+#ifdef WOWDECOMP_ARCH_64
+    this->m_projInvValid = false;
+#endif
+    if (s_cachedEffectGen != CShaderEffectManager::s_generation || !s_cachedParticleEffect) {
+        s_cachedParticleEffect = CShaderEffectManager::GetEffect("Particle");
+        s_cachedParticleUnlitEffect = CShaderEffectManager::GetEffect("Particle_Unlit");
+        s_cachedProjectedModModEffect = CShaderEffectManager::GetEffect("Projected_ModMod");
+        s_cachedProjectedModModUnlitEffect = CShaderEffectManager::GetEffect("Projected_ModMod_Unlit");
+        s_cachedProjectedModAddEffect = CShaderEffectManager::GetEffect("Projected_ModAdd");
+        s_cachedProjectedModAddUnlitEffect = CShaderEffectManager::GetEffect("Projected_ModAdd_Unlit");
+        s_cachedEffectGen = CShaderEffectManager::s_generation;
+    }
+    this->m_particleEffect = s_cachedParticleEffect;
+    this->m_particleUnlitEffect = s_cachedParticleUnlitEffect;
+    this->m_projectedModModEffect = s_cachedProjectedModModEffect;
+    this->m_projectedModModUnlitEffect = s_cachedProjectedModModUnlitEffect;
+    this->m_projectedModAddEffect = s_cachedProjectedModAddEffect;
+    this->m_projectedModAddUnlitEffect = s_cachedProjectedModAddUnlitEffect;
 }
 
 // VERIFY: 43a75437 manual
@@ -204,7 +253,10 @@ void CM2SceneRender::SetupLighting() {
     uint32_t shadow = this->m_curElement->m_shadowValue;
 
     this->m_curLocalLighting = localLighting;
-    CShaderEffect::SetLocalLighting(this->m_curLighting, localLighting, nullptr);
+    const bool stateDirty = (this->m_prevLighting != this->m_curLighting) || (this->m_prevType == 5) || (this->m_prevType == -1);
+    if (stateDirty || this->m_prevLocalLighting != localLighting) {
+        CShaderEffect::SetLocalLighting(this->m_curLighting, localLighting, nullptr);
+    }
     CShaderEffect::s_shadowValue = shadow;
 
     uint32_t fogMode;
@@ -217,35 +269,37 @@ void CM2SceneRender::SetupLighting() {
 
     this->m_curFogMode = fogMode;
 
-    if (fogMode) {
-        uint32_t color = 0;
+    if (stateDirty || this->m_prevFogMode != fogMode) {
+        if (fogMode) {
+            uint32_t color = 0;
 
-        switch (fogMode) {
-            case 1: {
-                const C3Vector& fogColor = this->m_curLighting->m_fogColor;
-                uint8_t b = fogColor.z > 0.0f ? static_cast<uint8_t>(fogColor.z < 1.0f ? fogColor.z * 255.0f + 0.5f : 255.0f) : 0;
-                uint8_t g = fogColor.y > 0.0f ? static_cast<uint8_t>(1.0f > fogColor.y ? fogColor.y * 255.0f + 0.5f : 255.0f) : 0;
-                uint8_t r = 0.0f < fogColor.x ? static_cast<uint8_t>(1.0f > fogColor.x ? 255.0f * fogColor.x + 0.5f : 255.0f) : 0;
-                color = 0xFF000000 | (r << 16) | (g << 8) | b;
-                break;
+            switch (fogMode) {
+                case 1: {
+                    const C3Vector& fogColor = this->m_curLighting->m_fogColor;
+                    uint8_t b = fogColor.z > 0.0f ? static_cast<uint8_t>(fogColor.z < 1.0f ? fogColor.z * 255.0f + 0.5f : 255.0f) : 0;
+                    uint8_t g = fogColor.y > 0.0f ? static_cast<uint8_t>(1.0f > fogColor.y ? fogColor.y * 255.0f + 0.5f : 255.0f) : 0;
+                    uint8_t r = 0.0f < fogColor.x ? static_cast<uint8_t>(1.0f > fogColor.x ? 255.0f * fogColor.x + 0.5f : 255.0f) : 0;
+                    color = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    break;
+                }
+                case 2:
+                    color = 0;
+                    break;
+                case 3:
+                    color = 0xFFFFFF;
+                    break;
+                case 4:
+                    color = 0x808080;
+                    break;
+                default:
+                    break;
             }
-            case 2:
-                color = 0;
-                break;
-            case 3:
-                color = 0xFFFFFF;
-                break;
-            case 4:
-                color = 0x808080;
-                break;
-            default:
-                break;
-        }
 
-        CShaderEffect::SetFogParams(this->m_curLighting->m_fogStart, this->m_curLighting->m_fogEnd, this->m_curLighting->m_fogDensity, *reinterpret_cast<CImVector*>(&color));
-        CShaderEffect::SetFogEnabled(1);
-    } else {
-        CShaderEffect::SetFogEnabled(0);
+            CShaderEffect::SetFogParams(this->m_curLighting->m_fogStart, this->m_curLighting->m_fogEnd, this->m_curLighting->m_fogDensity, *reinterpret_cast<CImVector*>(&color));
+            CShaderEffect::SetFogEnabled(1);
+        } else {
+            CShaderEffect::SetFogEnabled(0);
+        }
     }
 
     if (this->m_curType == this->m_prevType && this->m_curModel == this->m_prevModel && this->m_curLighting == this->m_prevLighting && !((this->m_curElement->m_flags ^ this->m_prevElement->m_flags) & 2)) {
@@ -260,6 +314,19 @@ void CM2SceneRender::SetupLighting() {
         plane.w = this->m_curLighting->m_liquidPlane.d;
 
         if (g_theGxDevicePtr->DeviceApi() && CShaderEffect::s_enableShaders) {
+#ifdef WOWDECOMP_ARCH_64
+            if (!this->m_projInvValid) {
+                C44Matrix projection = g_theGxDevicePtr->m_projNative;
+                if (g_theGxDevicePtr->DeviceApi() == GxApi_OpenGl) {
+                    projection.c0 = projection.c0 * -1.0f;
+                    projection.c1 = projection.c1 * -1.0f;
+                    projection.c2 = projection.c2 * -1.0f;
+                    projection.c3 = -1.0f * projection.c3;
+                }
+                this->m_matrix = projection.Inverse(projection.Determinant()).Transpose();
+                this->m_projInvValid = true;
+            }
+#endif
             plane = plane * this->m_matrix;
         }
 
@@ -455,20 +522,7 @@ void CM2SceneRender::DrawBatch() {
                     break;
                 }
 
-                const C44Matrix* bone = &boneMatrices[boneIndex];
-
-                constants[0] = bone->a0;
-                constants[1] = bone->b0;
-                constants[2] = bone->c0;
-                constants[3] = bone->d0;
-                constants[4] = bone->a1;
-                constants[5] = bone->b1;
-                constants[6] = bone->c1;
-                constants[7] = bone->d1;
-                constants[8] = bone->a2;
-                constants[9] = bone->b2;
-                constants[10] = bone->c2;
-                constants[11] = bone->d2;
+                StoreBoneMatrix3x4(constants, &boneMatrices[boneIndex]);
                 constants += 12;
                 registers += 3;
             }
@@ -698,20 +752,7 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
                         break;
                     }
 
-                    const C44Matrix* bone = &boneMatrices[boneIndex];
-
-                    constants[0] = bone->a0;
-                    constants[1] = bone->b0;
-                    constants[2] = bone->c0;
-                    constants[3] = bone->d0;
-                    constants[4] = bone->a1;
-                    constants[5] = bone->b1;
-                    constants[6] = bone->c1;
-                    constants[7] = bone->d1;
-                    constants[8] = bone->a2;
-                    constants[9] = bone->b2;
-                    constants[10] = bone->c2;
-                    constants[11] = bone->d2;
+                    StoreBoneMatrix3x4(constants, &boneMatrices[boneIndex]);
                     constants += 12;
                     registers += 3;
                 }
@@ -1025,6 +1066,9 @@ void CM2SceneRender::Draw(M2PASS pass, M2Element* elements, uint32_t* indices, u
     GxRsSet(GxRs_MatSpecularExp, 0.0f);
 
     if (CShaderEffect::s_enableShaders) {
+#ifdef WOWDECOMP_ARCH_64
+        this->m_projInvValid = false;
+#else
         C44Matrix projection = g_theGxDevicePtr->m_projNative;
 
         if (g_theGxDevicePtr->DeviceApi() == GxApi_OpenGl) {
@@ -1036,6 +1080,7 @@ void CM2SceneRender::Draw(M2PASS pass, M2Element* elements, uint32_t* indices, u
 
         this->m_matrix = projection.Inverse(projection.Determinant());
         this->m_matrix = this->m_matrix.Transpose();
+#endif
         CShaderEffect::UpdateProjMatrix();
         CShadowCache::SetShadowMapGenericGlobal();
     }
@@ -1090,7 +1135,7 @@ void CM2SceneRender::Draw(M2PASS pass, M2Element* elements, uint32_t* indices, u
         this->m_prevType = this->m_curType;
         this->m_prevModel = this->m_curModel;
         this->m_prevShared = this->m_curShared;
-        this->m_curLighting = this->m_prevLighting;
+        this->m_prevLighting = this->m_curLighting;
         this->m_prevLocalLighting = this->m_curLocalLighting;
         this->m_prevFogMode = this->m_curFogMode;
         this->m_prevBatch = this->m_curBatch;

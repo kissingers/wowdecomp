@@ -109,16 +109,22 @@ void Liquid::CRenderer::Draw(Liquid::CInstance* instance) {
 // VERIFY: d17a0633 manual
 // OFFSET: 0x008A2240
 void Liquid::CRenderer::Flush(const C3Vector& cameraPos, uint32_t pass) {
+    TSGrowableArray<Liquid::CInstance*>& instances = this->m_instances[pass];
+    uint32_t count = instances.Count();
+
+    if (!count) {
+        return;
+    }
+
     CGxLight lights[4];
 
     for (uint32_t i = 0; i < 4; i++) {
         g_theGxDevicePtr->Light(i, lights[i]);
     }
 
-    TSGrowableArray<Liquid::CInstance*>& instances = this->m_instances[pass];
-    qsort(instances.m_data, instances.Count(), sizeof(Liquid::CInstance*), Liquid::CRenderer::s_drawListSorter[pass]);
-
-    uint32_t count = instances.Count();
+    if (count > 1) {
+        qsort(instances.m_data, count, sizeof(Liquid::CInstance*), Liquid::CRenderer::s_drawListSorter[pass]);
+    }
 
     for (uint32_t i = 0; i < count; i++) {
         Liquid::CInstance* instance = instances.m_data[i];
@@ -126,7 +132,7 @@ void Liquid::CRenderer::Flush(const C3Vector& cameraPos, uint32_t pass) {
         instance->m_queued = 0;
     }
 
-    instances.Clear();
+    instances.m_count = 0;
 
     for (uint32_t i = 0; i < 4; i++) {
         if (lights[i].m_flags & 0x1) {

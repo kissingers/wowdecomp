@@ -50,8 +50,14 @@ OsTimeManager::TimingMethod OsTimeManager::Calibrate() {
         DWORD_PTR systemAffinity;
         GetProcessAffinityMask(process, &processAffinity, &systemAffinity);
 
+        const uint32_t maxBits = static_cast<uint32_t>(sizeof(DWORD_PTR) * 8);
+        const uint32_t cpuCount = processors < maxBits ? processors : maxBits;
+
         for (uint32_t i = 0; i < 512; i++) {
-            SetThreadAffinityMask(thread, 1 << (i % processors));
+            DWORD_PTR targetMask = static_cast<DWORD_PTR>(1) << (i % cpuCount);
+            if (targetMask & processAffinity) {
+                SetThreadAffinityMask(thread, targetMask);
+            }
             OsSleep(0);
 
             LARGE_INTEGER count;

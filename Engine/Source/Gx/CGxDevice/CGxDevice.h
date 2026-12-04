@@ -41,6 +41,9 @@ class ShadowConstants {
     /* 0000 */ float constants[256 * 4];
     /* 1000 */ uint32_t dirtyMax;
     /* 1004 */ uint32_t dirtyMin;
+#ifdef WOWDECOMP_ARCH_64
+    uint64_t dirtyMask[4];
+#endif
 };
 
 class CGxStateBom {

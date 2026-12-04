@@ -1133,12 +1133,21 @@ void CMapChunk::CreateDetailDoodads() {
         return;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    thread_local C4Plane s_planes[256];
+    thread_local C2iVector s_cells[256];
+    C3Vector verts[3];
+    thread_local C3Vector s_colorBase[256];
+    thread_local C3Vector s_colorEdgeA[256];
+    thread_local C3Vector s_colorEdgeB[256];
+#else
     static C4Plane s_planes[256];
     static C2iVector s_cells[256];
     C3Vector verts[3];
     static C3Vector s_colorBase[256];
     static C3Vector s_colorEdgeA[256];
     static C3Vector s_colorEdgeB[256];
+#endif
 
     uint8_t used[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 
@@ -1295,6 +1304,15 @@ void CMapChunk::CreateDetailDoodads() {
                 float s;
                 float t;
 
+#ifdef WOWDECOMP_ARCH_64
+                if (fabsf(v) < fabsf(u)) {
+                    s = fabsf(u);
+                    t = 0.5f - v * 0.5f;
+                } else {
+                    s = fabsf(v);
+                    t = 0.5f - u * 0.5f;
+                }
+#else
                 if (fabs(v) < fabs(u)) {
                     s = fabs(u);
                     t = 0.5f - v * 0.5f;
@@ -1302,6 +1320,7 @@ void CMapChunk::CreateDetailDoodads() {
                     s = fabs(v);
                     t = 0.5f - u * 0.5f;
                 }
+#endif
 
                 if (diagonal < 0.0f) {
                     t = 1.0f - t;

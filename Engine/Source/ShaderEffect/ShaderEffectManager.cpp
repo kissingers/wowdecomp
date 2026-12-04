@@ -7,10 +7,12 @@
 
 // STATIC: 0x00D43408
 TSHashTable<CShaderEffect, HASHKEY_STRI> CShaderEffectManager::m_ShaderList;
+uint32_t CShaderEffectManager::s_generation = 0;
 
 // VERIFY: 554f80ac manual
 // OFFSET: 0x008764D0
 void CShaderEffectManager::DestroyAllEffects() {
+    CShaderEffectManager::s_generation++;
     CShaderEffect* effect = CShaderEffectManager::m_ShaderList.m_fulllist.Head();
 
     while (effect) {

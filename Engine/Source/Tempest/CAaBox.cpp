@@ -1,4 +1,7 @@
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <xmmintrin.h>
+#endif
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Tempest/CAaBox.h"
 
@@ -61,6 +64,41 @@ bool CAaBox::IntersectsXY(const CAaBox& box) const {
 // VERIFY: 2895a20e manual
 // OFFSET: 0x00984860
 CAaBox CAaBox::Transform(const CAaBox& box, const C44Matrix& m) {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128 row0 = _mm_loadu_ps(&m.a0);
+    const __m128 row1 = _mm_loadu_ps(&m.b0);
+    const __m128 row2 = _mm_loadu_ps(&m.c0);
+    const __m128 row3 = _mm_loadu_ps(&m.d0);
+
+    __m128 bx = _mm_mul_ps(row0, _mm_set1_ps(box.b.x));
+    __m128 tx = _mm_mul_ps(row0, _mm_set1_ps(box.t.x));
+    __m128 lo = _mm_add_ps(row3, _mm_min_ps(bx, tx));
+    __m128 hi = _mm_add_ps(row3, _mm_max_ps(bx, tx));
+
+    __m128 by = _mm_mul_ps(row1, _mm_set1_ps(box.b.y));
+    __m128 ty = _mm_mul_ps(row1, _mm_set1_ps(box.t.y));
+    lo = _mm_add_ps(lo, _mm_min_ps(by, ty));
+    hi = _mm_add_ps(hi, _mm_max_ps(by, ty));
+
+    __m128 bz = _mm_mul_ps(row2, _mm_set1_ps(box.b.z));
+    __m128 tz = _mm_mul_ps(row2, _mm_set1_ps(box.t.z));
+    lo = _mm_add_ps(lo, _mm_min_ps(bz, tz));
+    hi = _mm_add_ps(hi, _mm_max_ps(bz, tz));
+
+    alignas(16) float loArr[4];
+    alignas(16) float hiArr[4];
+    _mm_store_ps(loArr, lo);
+    _mm_store_ps(hiArr, hi);
+
+    CAaBox result;
+    result.b.x = loArr[0];
+    result.b.y = loArr[1];
+    result.b.z = loArr[2];
+    result.t.x = hiArr[0];
+    result.t.y = hiArr[1];
+    result.t.z = hiArr[2];
+    return result;
+#else
     CAaBox result;
     result.b.x = m.d0;
     result.b.y = m.d1;
@@ -113,6 +151,7 @@ CAaBox CAaBox::Transform(const CAaBox& box, const C44Matrix& m) {
     }
 
     return result;
+#endif
 }
 
 // VERIFY: d22b3ba3 manual

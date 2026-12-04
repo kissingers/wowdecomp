@@ -1,4 +1,8 @@
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <emmintrin.h>
+#include <xmmintrin.h>
+#endif
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Tempest/CAaBox.h"
 #include "Engine/Source/Tempest/CAaSphere.h"
@@ -13,6 +17,27 @@ void CFrustum::Extents(CAaBox& box) {
 // VERIFY: 835d8937 auto
 // OFFSET: 0x009839E0
 WorldCullStatus CFrustum::Cull(const CAaBox& box) {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128 bVec = _mm_set_ps(1.0f, box.b.z, box.b.y, box.b.x);
+    const __m128 tVec = _mm_set_ps(1.0f, box.t.z, box.t.y, box.t.x);
+
+    for (uint32_t i = 0; i < NUM_PLANES; i++) {
+        __m128 plane = _mm_loadu_ps(&this->planes[i].n.x);
+        __m128 mask = _mm_castsi128_ps(_mm_srai_epi32(_mm_castps_si128(plane), 31));
+        __m128 sel = _mm_or_ps(_mm_and_ps(mask, bVec), _mm_andnot_ps(mask, tVec));
+        __m128 prod = _mm_mul_ps(sel, plane);
+        __m128 shuf = _mm_shuffle_ps(prod, prod, _MM_SHUFFLE(2, 3, 0, 1));
+        __m128 sums = _mm_add_ps(prod, shuf);
+        shuf = _mm_movehl_ps(shuf, sums);
+        sums = _mm_add_ss(sums, shuf);
+
+        if (_mm_cvtss_f32(sums) < -0.019444443f) {
+            return WorldCull_outside;
+        }
+    }
+
+    return WorldCull_notOutside;
+#else
     const C3Vector* extremes[2] = { &box.t, &box.b };
 
     for (uint32_t i = 0; i < NUM_PLANES; i++) {
@@ -27,11 +52,33 @@ WorldCullStatus CFrustum::Cull(const CAaBox& box) {
     }
 
     return WorldCull_notOutside;
+#endif
 }
 
 // VERIFY: 93cc8ec1 auto
 // OFFSET: 0x00983A60
 WorldCullStatus CFrustum::CullInv(const CAaBox& box) {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128 bVec = _mm_set_ps(1.0f, box.b.z, box.b.y, box.b.x);
+    const __m128 tVec = _mm_set_ps(1.0f, box.t.z, box.t.y, box.t.x);
+
+    for (uint32_t i = 0; i < NUM_PLANES; i++) {
+        __m128 plane = _mm_loadu_ps(&this->planes[i].n.x);
+        __m128 mask = _mm_castsi128_ps(_mm_srai_epi32(_mm_castps_si128(plane), 31));
+        __m128 sel = _mm_or_ps(_mm_and_ps(mask, bVec), _mm_andnot_ps(mask, tVec));
+        __m128 prod = _mm_mul_ps(sel, plane);
+        __m128 shuf = _mm_shuffle_ps(prod, prod, _MM_SHUFFLE(2, 3, 0, 1));
+        __m128 sums = _mm_add_ps(prod, shuf);
+        shuf = _mm_movehl_ps(shuf, sums);
+        sums = _mm_add_ss(sums, shuf);
+
+        if (_mm_cvtss_f32(sums) > 0.019444443f) {
+            return WorldCull_outside;
+        }
+    }
+
+    return WorldCull_notOutside;
+#else
     const C3Vector* extremes[2] = { &box.t, &box.b };
 
     for (uint32_t i = 0; i < NUM_PLANES; i++) {
@@ -46,6 +93,7 @@ WorldCullStatus CFrustum::CullInv(const CAaBox& box) {
     }
 
     return WorldCull_notOutside;
+#endif
 }
 
 // VERIFY: 2f6339ef manual

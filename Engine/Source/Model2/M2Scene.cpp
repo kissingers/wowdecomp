@@ -4,7 +4,14 @@
 #include <cstring>
 #include <new>
 #include <xmmintrin.h>
+#ifdef WOWDECOMP_ARCH_64
+#include <algorithm>
+#include <vector>
+#endif
 #include "Engine/Source/Model2/M2Scene.h"
+#ifdef WOWDECOMP_ARCH_64
+#include "Engine/Source/Base/JobSystem.h"
+#endif
 #include "Engine/Source/Base/ObjectAlloc.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Model2/M2Cache.h"
@@ -35,7 +42,12 @@ uint32_t CM2Scene::s_optFlags = 0xFFFFFFFF;
 static const float s_lightGridScale = 0.05f;
 
 // STATIC: 0x00D40DA0
+#ifdef WOWDECOMP_ARCH_64
+static constexpr uint32_t kDoodadHashSize = 2048;
+static uint32_t s_doodadHash[kDoodadHashSize];
+#else
 static uint32_t s_doodadHash[251];
+#endif
 
 // VERIFY: abe62346 auto
 // OFFSET: 0x0081C990
@@ -900,6 +912,42 @@ void CM2Scene::SelectLights(CM2Lighting* lighting) {
     }
 }
 
+#ifdef WOWDECOMP_ARCH_64
+void CM2Scene::SelectLightsReadOnly(CM2Lighting* lighting) const {
+    for (CM2Light* light = this->m_lightList; light; light = light->m_lightNext) {
+        lighting->AddLight(light);
+    }
+
+    if (!this->m_lightGrid) {
+        return;
+    }
+
+    const CAaSphere& sphere = lighting->m_sphere4;
+    uint32_t maxX = static_cast<int32_t>(floorf((sphere.c.x + sphere.r) * s_lightGridScale + 0.5f)) & 0x3F;
+    uint32_t minY = static_cast<int32_t>(floorf((sphere.c.y - sphere.r) * s_lightGridScale - 0.5f)) & 0x3F;
+    uint32_t maxY = static_cast<int32_t>(floorf((sphere.r + sphere.c.y) * s_lightGridScale + 0.5f)) & 0x3F;
+    uint32_t minX = static_cast<int32_t>(floorf((sphere.c.x - sphere.r) * s_lightGridScale - 0.5f)) & 0x3F;
+
+    for (uint32_t x = minX; ; x = (x + 1) & 0x3F) {
+        for (uint32_t y = minY; ; y = (y + 1) & 0x3F) {
+            for (CM2Light* light = this->m_lightGrid[x + 64 * y]; light; light = light->m_lightNext) {
+                if (!light->m_scene || light->m_stamp == this->m_frameStamp) {
+                    lighting->AddLight(light);
+                }
+            }
+
+            if (y == maxY) {
+                break;
+            }
+        }
+
+        if (x == maxX) {
+            break;
+        }
+    }
+}
+#endif
+
 // VERIFY: b4238a8b auto
 // OFFSET: 0x0081E590
 void CM2Scene::SetProjectPositionCallback(int32_t (*callback)(const C3Vector&, float&, void*), void* param) {
@@ -1057,11 +1105,11 @@ int32_t CM2Scene::SortOpaqueGeoBatches(M2Element* a, M2Element* b) {
             return 1;
         }
 
-        if (a->m_effect && b->m_effect) {
-            CGxShader* vertexA = a->m_effect->m_vertexShaders[a->m_vertexPermute];
-            CGxShader* pixelA = a->m_effect->m_pixelShaders[a->m_pixelPermute];
-            CGxShader* vertexB = b->m_effect->m_vertexShaders[b->m_vertexPermute];
-            CGxShader* pixelB = b->m_effect->m_pixelShaders[b->m_pixelPermute];
+        if (a->m_effect || b->m_effect) {
+            CGxShader* vertexA = a->m_effect ? a->m_effect->m_vertexShaders[a->m_vertexPermute] : nullptr;
+            CGxShader* pixelA = a->m_effect ? a->m_effect->m_pixelShaders[a->m_pixelPermute] : nullptr;
+            CGxShader* vertexB = b->m_effect ? b->m_effect->m_vertexShaders[b->m_vertexPermute] : nullptr;
+            CGxShader* pixelB = b->m_effect ? b->m_effect->m_pixelShaders[b->m_pixelPermute] : nullptr;
 
             if (vertexA < vertexB) {
                 return -1;
@@ -1234,7 +1282,11 @@ int32_t CM2Scene::SortOpaqueParticles(M2Element* a, M2Element* b) {
         return 1;
     }
 
-    return static_cast<int32_t>((reinterpret_cast<intptr_t>(emitterA->m_texture) - reinterpret_cast<intptr_t>(emitterB->m_texture)) >> 2);
+    if (emitterA->m_texture < emitterB->m_texture) {
+        return -1;
+    }
+
+    return emitterA->m_texture > emitterB->m_texture ? 1 : 0;
 }
 
 // VERIFY: 23fd3c71 auto
@@ -1441,7 +1493,11 @@ int32_t CM2Scene::SortAdditiveParticles(uint32_t a, uint32_t b, const void* para
         return 1;
     }
 
-    return static_cast<int32_t>((reinterpret_cast<intptr_t>(emitterA->m_texture) - reinterpret_cast<intptr_t>(emitterB->m_texture)) >> 2);
+    if (emitterA->m_texture < emitterB->m_texture) {
+        return -1;
+    }
+
+    return emitterA->m_texture > emitterB->m_texture ? 1 : 0;
 }
 
 // VERIFY: 44a0c3d0 manual
@@ -1707,6 +1763,57 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
     this->m_viewInv = this->m_view.Inverse(this->m_view.Determinant());
 
     if (this->m_cache->m_flags & 4) {
+#ifdef WOWDECOMP_ARCH_64
+        if (RenderJobSystem::GetWorkerCount() > 0) {
+            static std::vector<CM2Model*> s_animateRoots;
+            s_animateRoots.clear();
+
+            for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
+                if (!model->m_attachParent) {
+                    s_animateRoots.push_back(model);
+                }
+            }
+
+            const uint32_t rootCount = static_cast<uint32_t>(s_animateRoots.size());
+            CM2Model* const* roots = s_animateRoots.data();
+            const C44Matrix* viewPtr = &this->m_view;
+
+            RenderJobSystem::ParallelFor(rootCount, 4, [roots, viewPtr](uint32_t begin, uint32_t end, uint32_t) {
+                const C3Vector one(1.0f, 1.0f, 1.0f);
+                const C3Vector zero(0.0f, 0.0f, 0.0f);
+                for (uint32_t i = begin; i < end; i++) {
+                    CM2Model* model = roots[i];
+                    if (model->m_fFlags & 0x1000) {
+                        model->AnimateMTSimple(viewPtr, one, zero, 1.0f, 1.0f);
+                    } else {
+                        model->AnimateMT(viewPtr, one, zero, 1.0f, 1.0f);
+                    }
+                }
+            });
+        } else {
+            this->m_cache->BeginThread(&CM2Scene::AnimateThread, this);
+
+            for (CM2Model* model = this->m_animateList; model; ) {
+                if (!model->m_attachParent) {
+                    if (model->m_fFlags & 0x1000) {
+                        model->AnimateMTSimple(&this->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+                    } else {
+                        model->AnimateMT(&this->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+                    }
+                }
+
+                CM2Model* next = model->m_animateNext;
+
+                if (!next) {
+                    break;
+                }
+
+                model = next->m_animateNext;
+            }
+
+            this->m_cache->WaitThread();
+        }
+#else
         this->m_cache->BeginThread(&CM2Scene::AnimateThread, this);
 
         for (CM2Model* model = this->m_animateList; model; ) {
@@ -1728,6 +1835,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
 
         this->m_cache->WaitThread();
+#endif
     } else {
         for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
             if (model->m_attachParent) {
@@ -2142,6 +2250,13 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         for (uint32_t i = 0; i < doodadCount; i++) {
             uint32_t index = this->m_doodadElements.m_data[i];
             M2Element* element = &this->m_elements.m_data[index];
+#ifdef WOWDECOMP_ARCH_64
+            uint32_t start = HashDoodadElement(element) & (kDoodadHashSize - 1);
+            uint32_t slot = start;
+
+            while (true) {
+                slot = (slot + 1) & (kDoodadHashSize - 1);
+#else
             uint32_t start = HashDoodadElement(element) % (sizeof(s_doodadHash) / sizeof(s_doodadHash[0]));
             uint32_t slot = start;
 
@@ -2149,6 +2264,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
                 if (++slot >= sizeof(s_doodadHash) / sizeof(s_doodadHash[0])) {
                     slot = 0;
                 }
+#endif
 
                 uint32_t other = s_doodadHash[slot];
 
@@ -2166,7 +2282,30 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    if (doodadCount > 1) {
+        struct DoodadSortEntry {
+            uint32_t key;
+            uint32_t index;
+        };
+        static std::vector<DoodadSortEntry> s_doodadSortBuf;
+        s_doodadSortBuf.resize(doodadCount);
+        const M2Element* elems = this->m_elements.m_data;
+        uint32_t* doodadData = this->m_doodadElements.m_data;
+        for (uint32_t i = 0; i < doodadCount; i++) {
+            uint32_t idx = doodadData[i];
+            s_doodadSortBuf[i] = { elems[idx].m_doodadKey, idx };
+        }
+        std::sort(s_doodadSortBuf.begin(), s_doodadSortBuf.end(), [](const DoodadSortEntry& a, const DoodadSortEntry& b) {
+            return a.key < b.key;
+        });
+        for (uint32_t i = 0; i < doodadCount; i++) {
+            doodadData[i] = s_doodadSortBuf[i].index;
+        }
+    }
+#else
     M2HeapSort(&CM2Scene::SortDoodadProxy, this->m_doodadElements.m_data, doodadCount, this);
+#endif
 
     uint32_t out = 0;
 
@@ -2205,9 +2344,152 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
 
     this->m_doodadElements.SetCount(out);
 
+#ifdef WOWDECOMP_ARCH_64
+    {
+        const M2Element* elems = this->m_elements.m_data;
+
+        // Opaque pass: pre-extract hot sort keys to avoid pointer chasing during O(N log N) comparisons.
+        uint32_t opaqueCount = this->m_passElements[0].m_count;
+        if (opaqueCount > 1) {
+            struct OpaqueSortEntry {
+                uint32_t index;
+                uint32_t typeAndLayer;
+                uintptr_t vertexShader;
+                uintptr_t pixelShader;
+                uintptr_t shared;
+            };
+            static std::vector<OpaqueSortEntry> s_opaqueSortBuf;
+            s_opaqueSortBuf.resize(opaqueCount);
+            uint32_t* opaqueData = this->m_passElements[0].m_data;
+
+            for (uint32_t i = 0; i < opaqueCount; i++) {
+                uint32_t idx = opaqueData[i];
+                const M2Element& e = elems[idx];
+                OpaqueSortEntry entry;
+                entry.index = idx;
+                if (e.m_type == 0) {
+                    entry.typeAndLayer = static_cast<uint32_t>(e.m_batch->m_materialLayer);
+                    entry.vertexShader = e.m_effect ? reinterpret_cast<uintptr_t>(e.m_effect->m_vertexShaders[e.m_vertexPermute]) : 0;
+                    entry.pixelShader = e.m_effect ? reinterpret_cast<uintptr_t>(e.m_effect->m_pixelShaders[e.m_pixelPermute]) : 0;
+                    entry.shared = reinterpret_cast<uintptr_t>(e.m_model->m_shared);
+                } else {
+                    entry.typeAndLayer = (static_cast<uint32_t>(e.m_type) << 16);
+                    entry.vertexShader = 0;
+                    entry.pixelShader = 0;
+                    entry.shared = 0;
+                }
+                s_opaqueSortBuf[i] = entry;
+            }
+
+            std::sort(s_opaqueSortBuf.begin(), s_opaqueSortBuf.end(), [this](const OpaqueSortEntry& a, const OpaqueSortEntry& b) {
+                if (a.typeAndLayer != b.typeAndLayer) {
+                    return a.typeAndLayer < b.typeAndLayer;
+                }
+                if (a.vertexShader != b.vertexShader) {
+                    return a.vertexShader < b.vertexShader;
+                }
+                if (a.pixelShader != b.pixelShader) {
+                    return a.pixelShader < b.pixelShader;
+                }
+                if (a.shared != b.shared) {
+                    return a.shared < b.shared;
+                }
+                return CM2Scene::SortOpaque(a.index, b.index, this) < 0;
+            });
+
+            for (uint32_t i = 0; i < opaqueCount; i++) {
+                opaqueData[i] = s_opaqueSortBuf[i].index;
+            }
+        }
+
+        // Transparent passes (1 and 2): compact 16-byte depth/priority key + strict weak order tie-break.
+        auto floatToDescSortKey = [](float f) -> uint32_t {
+            uint32_t bits;
+            memcpy(&bits, &f, sizeof(bits));
+            uint32_t mask = -static_cast<int32_t>(bits >> 31) | 0x80000000u;
+            // Invert so larger floats sort first (descending order) with total ordering even for NaN/-0.0f.
+            return ~(bits ^ mask);
+        };
+
+        struct TransSortEntry {
+            uint32_t sortDepthDesc;
+            uint32_t splitPriority;
+            uint32_t depthDesc;
+            uint32_t index;
+        };
+        static std::vector<TransSortEntry> s_transSortBuf;
+        const uint32_t shaderSort = CM2Scene::s_optFlags & 0x4000;
+
+        for (uint32_t passIdx = 1; passIdx <= 2; passIdx++) {
+            uint32_t count = this->m_passElements[passIdx].m_count;
+            if (count <= 1) {
+                continue;
+            }
+
+            s_transSortBuf.resize(count);
+            uint32_t* passData = this->m_passElements[passIdx].m_data;
+
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t idx = passData[i];
+                const M2Element& e = elems[idx];
+                uint32_t splitInv = (e.m_flags & 1) ? 0u : 1u;
+                uint32_t prio = static_cast<uint32_t>(static_cast<int32_t>(e.m_priorityPlane) + 0x8000);
+                s_transSortBuf[i] = {
+                    floatToDescSortKey(e.m_sortDepth),
+                    (splitInv << 16) | (prio & 0xFFFFu),
+                    floatToDescSortKey(e.m_depth),
+                    idx
+                };
+            }
+
+            std::sort(s_transSortBuf.begin(), s_transSortBuf.end(), [this, elems, shaderSort](const TransSortEntry& a, const TransSortEntry& b) {
+                if (a.sortDepthDesc != b.sortDepthDesc) {
+                    return a.sortDepthDesc < b.sortDepthDesc;
+                }
+                if (a.splitPriority != b.splitPriority) {
+                    return a.splitPriority < b.splitPriority;
+                }
+                if (a.depthDesc != b.depthDesc) {
+                    return a.depthDesc < b.depthDesc;
+                }
+
+                const M2Element& eA = elems[a.index];
+                const M2Element& eB = elems[b.index];
+
+                if (eA.m_model != eB.m_model) {
+                    return eA.m_model < eB.m_model;
+                }
+                if (eA.m_type != eB.m_type) {
+                    return eA.m_type < eB.m_type;
+                }
+                if (eA.m_type <= 2 && eA.m_batch->m_materialLayer != eB.m_batch->m_materialLayer) {
+                    return eA.m_batch->m_materialLayer < eB.m_batch->m_materialLayer;
+                }
+                if (shaderSort && (eA.m_effect || eB.m_effect)) {
+                    CGxShader* vsA = eA.m_effect ? eA.m_effect->m_vertexShaders[eA.m_vertexPermute] : nullptr;
+                    CGxShader* vsB = eB.m_effect ? eB.m_effect->m_vertexShaders[eB.m_vertexPermute] : nullptr;
+                    if (vsA != vsB) {
+                        return vsA < vsB;
+                    }
+                    CGxShader* psA = eA.m_effect ? eA.m_effect->m_pixelShaders[eA.m_pixelPermute] : nullptr;
+                    CGxShader* psB = eB.m_effect ? eB.m_effect->m_pixelShaders[eB.m_pixelPermute] : nullptr;
+                    if (psA != psB) {
+                        return psA < psB;
+                    }
+                }
+                return CM2Scene::SortOpaque(a.index, b.index, this) < 0;
+            });
+
+            for (uint32_t i = 0; i < count; i++) {
+                passData[i] = s_transSortBuf[i].index;
+            }
+        }
+    }
+#else
     M2HeapSort(&CM2Scene::SortOpaque, this->m_passElements[0].m_data, this->m_passElements[0].m_count, this);
     M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[1].m_data, this->m_passElements[1].m_count, this);
     M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[2].m_data, this->m_passElements[2].m_count, this);
+#endif
 
     if ((this->m_cache->m_flags & 0x80) && additiveCount > 1) {
         this->SortAdditiveParticleElements(1);

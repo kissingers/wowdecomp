@@ -45,6 +45,7 @@ C44Matrix::C44Matrix(float a0, float a1, float a2, float a3, float b0, float b1,
     this->d3 = d3;
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: bcc62f69 auto
 // OFFSET: 0x0057C2A0
 void C44Matrix::Identity() {
@@ -108,6 +109,7 @@ C44Matrix& C44Matrix::operator=(const C44Matrix& m) {
     this->d3 = m.d3;
     return *this;
 }
+#endif
 
 // VERIFY: 0d73c48d manual
 // OFFSET: 0x004C1830
@@ -138,6 +140,7 @@ float C44Matrix::Determinant() const {
     return result - (c1 * b0 * d2 + c2 * b1 * d0 + b2 * c0 * d1 - b2 * c1 * d0 - d2 * (c0 * b1) - b0 * c2 * d1) * this->a3;
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: 52341b0c auto
 // OFFSET: 0x004C1B30
 void C44Matrix::Translate(const C3Vector& move) {
@@ -173,6 +176,7 @@ void C44Matrix::Scale(float scale) {
     this->c1 = this->c1 * scale;
     this->c2 = scale * this->c2;
 }
+#endif
 
 // VERIFY: e67f98ba auto
 // OFFSET: 0x004C1C40
@@ -235,6 +239,7 @@ C44Matrix::C44Matrix(const C4Quaternion& q) {
     FromQuaternion(q, *this);
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: 16753655 manual
 // OFFSET: 0x004C1E60
 C44Matrix operator+(const C44Matrix& l, const C44Matrix& r) {
@@ -372,6 +377,7 @@ C44Matrix C44Matrix::Transpose() const {
     result.d3 = this->d3;
     return result;
 }
+#endif
 
 // VERIFY: 1a5a19b8 manual
 // OFFSET: 0x004C2440

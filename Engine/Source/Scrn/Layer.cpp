@@ -43,6 +43,8 @@ static int32_t s_noPresent;
 // STATIC: 0x00B49A1C
 static uint8_t* s_screenshotData;
 
+static HSRGN s_paintRgn = nullptr;
+
 // STATIC: 0x00B49A20
 static uint32_t s_screenshotDataSize;
 
@@ -155,11 +157,14 @@ static int32_t CaptureScreen() {
 // OFFSET: 0x004A8720
 static int32_t OnPaint(const void* data, void* param) {
     if (GxHasContext() && GxIsWindowVisible()) {
-        HSRGN rgn;
-        SRgnCreate(&rgn, 0);
+        if (!s_paintRgn) {
+            SRgnCreate(&s_paintRgn, 0);
+        }
+        HSRGN rgn = s_paintRgn;
 
         RECTF screen = { 0.0f, 0.0f, 1.0f, 1.0f };
-        SRgnCombineRectf(rgn, &screen, nullptr, 2);
+        SRgnClear(rgn);
+        SRgnCombineRectf(rgn, &screen, nullptr, SRGN_OR);
 
         for (CILayer* layer = s_zorderlist.Tail(); layer; layer = s_zorderlist.Prev(layer)) {
             SRgnGetBoundingRectf(rgn, &layer->m_visible);
@@ -173,8 +178,6 @@ static int32_t OnPaint(const void* data, void* param) {
                 SRgnCombineRectf(rgn, &layer->m_rect, nullptr, 4);
             }
         }
-
-        SRgnDelete(rgn);
 
         float minX;
         float maxX;
@@ -296,6 +299,11 @@ CILayer::~CILayer() {
 void ILayerDestroy() {
     EventUnregister(EVENT_ID_IDLE, OnIdle);
     EventUnregister(EVENT_ID_PAINT, OnPaint);
+
+    if (s_paintRgn) {
+        SRgnDelete(s_paintRgn);
+        s_paintRgn = nullptr;
+    }
 }
 
 // VERIFY: 867daeb1 auto

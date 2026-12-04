@@ -4,6 +4,9 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#ifdef WOWDECOMP_ARCH_64
+#include <emmintrin.h>
+#endif
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/Gx/Buffer.h"
@@ -193,6 +196,9 @@ void CGxDevice::PrimTexCoord(uint32_t tmu, const C2Vector& t) {
 void CGxDevice::BufData(CGxBuf* buf, const void* data, uint32_t size, uint32_t offset) {
     buf->m_dirty = 1;
     buf->unk_001F = 0;
+    if (buf->m_pool->m_target == GxPoolTarget_Vertex) {
+        this->m_primVertexDirty = 0xFFFFFFFF;
+    }
 }
 
 // VERIFY: 0d3647c3 manual
@@ -200,6 +206,9 @@ void CGxDevice::BufData(CGxBuf* buf, const void* data, uint32_t size, uint32_t o
 char* CGxDevice::BufLock(CGxBuf* buf) {
     buf->m_dirty = 1;
     buf->unk_001F = 0;
+    if (buf->m_pool->m_target == GxPoolTarget_Vertex) {
+        this->m_primVertexDirty = 0xFFFFFFFF;
+    }
     this->m_bufLocked[buf->m_pool->m_target] = buf;
     return nullptr;
 }
@@ -738,6 +747,9 @@ void CGxDevice::SetScissor(const CRect& rect) {
 // VERIFY: 712d3c39 auto
 // OFFSET: 0x00682EB0
 void CGxDevice::PrimVertexMask(uint32_t mask) {
+    if (this->m_primVertexFormat < GxVertexBufferFormats_Last) {
+        this->m_primVertexDirty = 0xFFFFFFFF;
+    }
     this->m_primVertexDirty |= mask ^ this->m_primVertexMask;
     this->m_primVertexMask = mask;
     this->m_primVertexFormat = GxVertexBufferFormats_Last;
@@ -829,6 +841,15 @@ void CGxDevice::TexParameters(const CGxTex* texId, CGxTexParms& parms) {
 // VERIFY: 48e3bca3 auto
 // OFFSET: 0x006833A0
 void CGxDevice::ShaderConstantsClear() {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128 fltMax4 = _mm_set1_ps(FLT_MAX);
+    for (uint32_t i = 0; i < 256; i++) {
+        _mm_storeu_ps(&s_shadowConstants[0].constants[i * 4], fltMax4);
+        _mm_storeu_ps(&s_shadowConstants[1].constants[i * 4], fltMax4);
+    }
+    memset(s_shadowConstants[0].dirtyMask, 0, sizeof(s_shadowConstants[0].dirtyMask));
+    memset(s_shadowConstants[1].dirtyMask, 0, sizeof(s_shadowConstants[1].dirtyMask));
+#else
     for (uint32_t i = 0; i < 256 * 4; i++) {
         s_shadowConstants[0].constants[i] = FLT_MAX;
     }
@@ -836,6 +857,7 @@ void CGxDevice::ShaderConstantsClear() {
     for (uint32_t i = 0; i < 256 * 4; i++) {
         s_shadowConstants[1].constants[i] = FLT_MAX;
     }
+#endif
 
     s_shadowConstants[1].dirtyMin = 255;
     s_shadowConstants[1].dirtyMax = 0;
@@ -849,6 +871,28 @@ void CGxDevice::ShaderConstantsSet(EGxShTarget target, uint32_t index, const flo
     ShadowConstants& shadow = s_shadowConstants[target ? 0 : 1];
     float* dest = &shadow.constants[index * 4];
 
+#ifdef WOWDECOMP_ARCH_64
+    for (uint32_t i = index; i < index + count; i++) {
+        const __m128 src = _mm_loadu_ps(constants);
+        const __m128 cur = _mm_loadu_ps(dest);
+
+        if (_mm_movemask_ps(_mm_cmpeq_ps(src, cur)) != 0xF) {
+            _mm_storeu_ps(dest, src);
+            shadow.dirtyMask[i >> 6] |= (1ULL << (i & 63));
+
+            if (shadow.dirtyMin > i) {
+                shadow.dirtyMin = i;
+            }
+
+            if (shadow.dirtyMax < i) {
+                shadow.dirtyMax = i;
+            }
+        }
+
+        dest += 4;
+        constants += 4;
+    }
+#else
     for (uint32_t i = index; i < index + count; i++) {
         int32_t changed = 0;
 
@@ -872,6 +916,7 @@ void CGxDevice::ShaderConstantsSet(EGxShTarget target, uint32_t index, const flo
         dest += 4;
         constants += 4;
     }
+#endif
 }
 
 // VERIFY: 713bcd86 manual
@@ -883,15 +928,34 @@ float* CGxDevice::ShaderConstantsLock(EGxShTarget target) {
 // VERIFY: 636e6d3d manual
 // OFFSET: 0x00683580
 void CGxDevice::ShaderConstantsUnlock(EGxShTarget target, uint32_t index, uint32_t count) {
+    if (!count) {
+        return;
+    }
+
     ShadowConstants& shadow = s_shadowConstants[target ? 0 : 1];
+    const uint32_t end = (index + count <= 256) ? (index + count - 1) : 255;
 
     if (shadow.dirtyMin > index) {
         shadow.dirtyMin = index;
     }
 
-    if (shadow.dirtyMax < index + count - 1) {
-        shadow.dirtyMax = index + count - 1;
+    if (shadow.dirtyMax < end) {
+        shadow.dirtyMax = end;
     }
+
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t cur = index;
+    while (cur <= end) {
+        const uint32_t w = cur >> 6;
+        const uint32_t bitStart = cur & 63;
+        const uint32_t wordEnd = ((w + 1) << 6) - 1;
+        const uint32_t curEnd = end < wordEnd ? end : wordEnd;
+        const uint32_t bitCount = curEnd - cur + 1;
+        const uint64_t bits = (bitCount >= 64) ? ~0ULL : (((1ULL << bitCount) - 1ULL) << bitStart);
+        shadow.dirtyMask[w] |= bits;
+        cur = curEnd + 1;
+    }
+#endif
 }
 
 // VERIFY: ab58eaf0 auto
@@ -994,6 +1058,10 @@ void CGxDevice::ClipPlaneSet(uint32_t index, const C4Plane& plane) {
 // VERIFY: dba46566 auto
 // OFFSET: 0x006844C0
 void CGxDevice::PrimVertexFormat(CGxBuf* buf, const CGxVertexAttrib* attribs, uint32_t count) {
+    if (this->m_primVertexFormat < GxVertexBufferFormats_Last) {
+        this->m_primVertexDirty = 0xFFFFFFFF;
+    }
+
     for (uint32_t i = 0; i < count; i++) {
         const CGxVertexAttrib& attrib = attribs[i];
         CGxVertexAttrib& current = this->m_primVertexFormatAttrib[attrib.m_attrib];
@@ -1176,12 +1244,13 @@ void CGxDevice::IRsForceUpdate(EGxRenderState which) {
         return;
     }
 
-    uint32_t count = this->m_dirtyStates.Count();
-    this->m_dirtyStates.SetCount(count + 1);
-    this->m_dirtyStates[count] = which;
-
     CGxAppRenderState& state = this->m_appRenderStates[which];
-    state.m_dirty = 1;
+    if (!state.m_dirty) {
+        uint32_t count = this->m_dirtyStates.Count();
+        this->m_dirtyStates.SetCount(count + 1);
+        this->m_dirtyStates[count] = which;
+        state.m_dirty = 1;
+    }
 
     CGxStateBom& hw = this->m_hwRenderStates[which];
     hw.m_data.i[0] = ~state.m_value.m_data.i[0];

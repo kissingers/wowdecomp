@@ -213,6 +213,24 @@ void STORMAPI SRgnDestroy() {
     s_rgntable.Destroy();
 }
 
+void STORMAPI SRgnClear(HSRGN handle) {
+    if (!handle) {
+        DebugValidate("handle");
+        SErrSetLastError(STORM_ERROR_INVALID_PARAMETER);
+        return;
+    }
+
+    HLOCKEDRGN lockedhandle;
+    RGN* rgn = s_rgntable.Lock(handle, &lockedhandle, 0);
+
+    if (!rgn) {
+        return;
+    }
+
+    ClearRegion(rgn);
+    s_rgntable.Unlock(lockedhandle);
+}
+
 // VERIFY: 182f77be manual
 // OFFSET: 0x00777420
 void STORMAPI SRgnCombineRectf(HSRGN handle, const RECTF* rect, void* param, int32_t combinemode) {

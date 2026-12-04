@@ -2,6 +2,9 @@
 #include <cstdint>
 #include <cstring>
 #include <malloc.h>
+#ifdef WOWDECOMP_ARCH_64
+#include <intrin.h>
+#endif
 #include "Engine/Source/Gx/CGxDeviceD3d/CGxDeviceD3d.h"
 #include "Engine/Source/Gx/Blit.h"
 #include "Engine/Source/Gx/CGxBuf.h"
@@ -19,6 +22,63 @@
 typedef IDirect3D9* (WINAPI* Direct3DCreate9Proc)(UINT sdkVersion);
 
 static const float MaxLightRange = 10000.0f;
+
+#ifdef WOWDECOMP_ARCH_64
+static uint64_t HashVertexElements(const D3DVERTEXELEMENT9* elements, uint32_t count) {
+    uint64_t hash = 14695981039346656037ULL;
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(elements);
+    const size_t total = sizeof(D3DVERTEXELEMENT9) * count;
+    for (size_t i = 0; i < total; i++) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+template <typename UploadFn>
+static void FlushShadowConstantsD3d(ShadowConstants& sc, UploadFn&& upload) {
+    if (sc.dirtyMin > sc.dirtyMax) {
+        return;
+    }
+
+    int32_t runStart = -1;
+    int32_t runEnd = -1;
+    constexpr int32_t kMaxGap = 8;
+
+    const uint32_t wordStart = sc.dirtyMin >> 6;
+    const uint32_t wordEnd = sc.dirtyMax >> 6;
+
+    for (uint32_t w = wordStart; w <= wordEnd; w++) {
+        uint64_t mask = sc.dirtyMask[w];
+        sc.dirtyMask[w] = 0;
+
+        while (mask) {
+            unsigned long bit;
+            _BitScanForward64(&bit, mask);
+            mask &= mask - 1;
+            const int32_t reg = static_cast<int32_t>((w << 6) | bit);
+
+            if (runStart < 0) {
+                runStart = reg;
+                runEnd = reg;
+            } else if (reg - runEnd <= kMaxGap + 1) {
+                runEnd = reg;
+            } else {
+                upload(static_cast<uint32_t>(runStart), &sc.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+                runStart = reg;
+                runEnd = reg;
+            }
+        }
+    }
+
+    if (runStart >= 0) {
+        upload(static_cast<uint32_t>(runStart), &sc.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+    }
+
+    sc.dirtyMin = 255;
+    sc.dirtyMax = 0;
+}
+#endif
 
 // STATIC: 0x00A2E4A8
 const D3DFORMAT CGxDeviceD3d::s_GxFormatToD3dFormat[CGxFormat::Formats_Last] = { D3DFMT_R5G6B5, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_A2R10G10B10, D3DFMT_D16, D3DFMT_D24X8, D3DFMT_D24S8, D3DFMT_D32 };
@@ -185,21 +245,7 @@ char* CGxDeviceD3d::IBufLock(CGxBuf* buf) {
             break;
     }
 
-    if (SUCCEEDED(result) && buf->m_size) {
-        __try {
-            volatile char* probe = data;
-
-            if (pool->m_usage == GxPoolUsage_Stream) {
-                *probe = 0;
-            } else {
-                *probe = *probe;
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            result = E_FAIL;
-        }
-    }
-
-    if (FAILED(result)) {
+    if (FAILED(result) || (buf->m_size && !data)) {
         this->IBufUnlock(buf);
         return static_cast<char*>(this->m_emergencyMem[pool->m_target].Lock(buf->m_size));
     }
@@ -247,6 +293,10 @@ CGxDeviceD3d::CGxDeviceD3d() : m_desktopDisplayMode() {
     memset(this->m_texEnabled, 0, sizeof(this->m_texEnabled));
     memset(this->m_d3dVertexDecl, 0, sizeof(this->m_d3dVertexDecl));
     this->m_defDepthStencilSurface = nullptr;
+#ifdef WOWDECOMP_ARCH_64
+    this->m_defDepthStencilWidth = 0;
+    this->m_defDepthStencilHeight = 0;
+#endif
     this->m_defColorSurface = nullptr;
     this->m_defDepthSurface = nullptr;
     this->m_surface3B44 = nullptr;
@@ -1549,7 +1599,7 @@ void CGxDeviceD3d::ISetTexture(uint32_t tmu, CGxTex* texId) {
         this->DsSet(static_cast<EDeviceState>(Ds_TssMaxAnisotropy0 + tmu), texId->m_flags.m_maxAnisotropy);
 
         if (tmu < 8) {
-            if (!this->m_appRenderStates[GxRs_PixelShader].m_value.m_data.i[0] && !this->m_texEnabled[tmu]) {
+            if (!this->m_appRenderStates[GxRs_PixelShader].m_value.m_data.p && !this->m_texEnabled[tmu]) {
                 this->ISetColorOp(tmu, this->m_appRenderStates[GxRs_ColorOp0 + tmu].m_value.m_data.i[0]);
                 this->ISetAlphaOp(tmu, this->m_appRenderStates[GxRs_AlphaOp0 + tmu].m_value.m_data.i[0]);
                 this->m_appRenderStates[GxRs_ColorOp0 + tmu].m_dirty = 0;
@@ -1562,7 +1612,7 @@ void CGxDeviceD3d::ISetTexture(uint32_t tmu, CGxTex* texId) {
         this->m_d3dDevice->SetTexture(tmu, nullptr);
 
         if (tmu < 8) {
-            if (!this->m_appRenderStates[GxRs_PixelShader].m_value.m_data.i[0] && this->m_texEnabled[tmu]) {
+            if (!this->m_appRenderStates[GxRs_PixelShader].m_value.m_data.p && this->m_texEnabled[tmu]) {
                 this->DsSet(static_cast<EDeviceState>(Ds_TssColorOp0 + tmu), D3DTOP_DISABLE);
                 this->DsSet(static_cast<EDeviceState>(Ds_TssAlphaOp0 + tmu), D3DTOP_DISABLE);
             }
@@ -1924,14 +1974,27 @@ LPDIRECT3DVERTEXDECLARATION9 CGxDeviceD3d::ICreateD3dVertexDecl(const D3DVERTEXE
         return this->m_d3dVertexDecl[this->m_primVertexFormat];
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    const uint64_t hash = HashVertexElements(elements, count);
+    const uint32_t declCount = this->m_gxVertexDecl.Count();
+    for (uint32_t i = 0; i < declCount; i++) {
+        if (this->m_gxVertexDecl[i].m_hash == hash && this->m_gxVertexDecl[i].Compare(elements, count)) {
+            return this->m_gxVertexDecl[i].m_d3dDecl;
+        }
+    }
+#else
     for (uint32_t i = 0; i < this->m_gxVertexDecl.Count(); i++) {
         if (this->m_gxVertexDecl[i].Compare(elements, count)) {
             return this->m_gxVertexDecl[i].m_d3dDecl;
         }
     }
+#endif
 
     GxVertexDecl* decl = this->m_gxVertexDecl.New();
     decl->m_count = count;
+#ifdef WOWDECOMP_ARCH_64
+    decl->m_hash = hash;
+#endif
     memcpy(decl->m_elements, elements, sizeof(D3DVERTEXELEMENT9) * count);
     this->m_d3dDevice->CreateVertexDeclaration(elements, &decl->m_d3dDecl);
 
@@ -1955,18 +2018,20 @@ void CGxDeviceD3d::IStateSyncVertexPtrs() {
         return;
     }
 
-    CGxBuf** streamBufs = static_cast<CGxBuf**>(_alloca(sizeof(CGxBuf*) * GxVAs_Last));
-    uint32_t* streamStrides = static_cast<uint32_t*>(_alloca(sizeof(uint32_t) * GxVAs_Last));
-    uint32_t streamCount = 0;
+    if (!this->m_primVertexDirty && this->m_d3dCurrentVertexDecl) {
+        return;
+    }
 
-    memset(streamBufs, 0, sizeof(CGxBuf*) * GxVAs_Last);
-    memset(streamStrides, 0, sizeof(uint32_t) * GxVAs_Last);
+    CGxBuf* streamBufs[GxVAs_Last];
+    uint32_t streamStrides[GxVAs_Last];
+    uint32_t streamCount = 0;
 
     D3DVERTEXELEMENT9 elements[GxVAs_Last + 1];
     uint32_t elementCount = 0;
 
-    for (uint32_t i = 0; i < GxVAs_Last; i++) {
-        if (!(this->m_primVertexMask & (1 << i))) {
+    uint32_t mask = this->m_primVertexMask;
+    for (uint32_t i = 0; mask != 0 && i < GxVAs_Last; i++, mask >>= 1) {
+        if (!(mask & 1)) {
             continue;
         }
 
@@ -1979,7 +2044,9 @@ void CGxDeviceD3d::IStateSyncVertexPtrs() {
         }
 
         if (stream == streamCount) {
-            streamBufs[streamCount++] = this->m_primVertexFormatBuf[i];
+            streamBufs[streamCount] = this->m_primVertexFormatBuf[i];
+            streamStrides[streamCount] = 0;
+            streamCount++;
         }
 
         const CGxVertexAttrib& attrib = this->m_primVertexFormatAttrib[i];
@@ -2008,17 +2075,19 @@ void CGxDeviceD3d::IStateSyncVertexPtrs() {
         CGxBuf* buf = streamBufs[stream];
         this->ISetVertexBuffer(stream, static_cast<LPDIRECT3DVERTEXBUFFER9>(buf->m_pool->m_apiSpecific), buf->m_index, streamStrides[stream]);
     }
+
+    this->m_primVertexDirty = 0;
 }
 
 // VERIFY: 357545fe manual
 // OFFSET: 0x006A5940
 void CGxDeviceD3d::IStateSync() {
-    int32_t hwVertexShader = this->m_hwRenderStates[GxRs_VertexShader].m_data.i[0];
+    void* hwVertexShader = this->m_hwRenderStates[GxRs_VertexShader].m_data.p;
 
     this->IShaderConstantsFlush();
     this->IRsSync(0);
 
-    if (!hwVertexShader || !this->m_appRenderStates[GxRs_VertexShader].m_value.m_data.i[0]) {
+    if (!hwVertexShader || !this->m_appRenderStates[GxRs_VertexShader].m_value.m_data.p) {
         this->IStateSyncLights();
         this->IStateSyncMaterial();
         this->IStateSyncXforms();
@@ -2162,6 +2231,14 @@ void CGxDeviceD3d::IXformSetViewport() {
 // VERIFY: 2f91f397 manual
 // OFFSET: 0x006A9FE0
 void CGxDeviceD3d::IShaderConstantsFlush() {
+#ifdef WOWDECOMP_ARCH_64
+    FlushShadowConstantsD3d(CGxDevice::s_shadowConstants[1], [this](uint32_t start, const float* data, uint32_t count) {
+        this->m_d3dDevice->SetVertexShaderConstantF(start, data, count);
+    });
+    FlushShadowConstantsD3d(CGxDevice::s_shadowConstants[0], [this](uint32_t start, const float* data, uint32_t count) {
+        this->m_d3dDevice->SetPixelShaderConstantF(start, data, count);
+    });
+#else
     ShadowConstants& vs = CGxDevice::s_shadowConstants[1];
 
     if (vs.dirtyMin <= vs.dirtyMax) {
@@ -2179,6 +2256,7 @@ void CGxDeviceD3d::IShaderConstantsFlush() {
 
     ps.dirtyMax = 0;
     ps.dirtyMin = 255;
+#endif
 }
 
 // VERIFY: 8d590c92 manual
@@ -2250,7 +2328,6 @@ void CGxDeviceD3d::ISetPresentParms(D3DPRESENT_PARAMETERS& d3dpp, const CGxForma
     }
 
     if (format.m_multisampleCount <= 1) {
-        d3dpp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
         return;
     }
 
@@ -2682,6 +2759,10 @@ void CGxDeviceD3d::IReleaseD3dResources(int32_t freeTextures) {
     if (this->m_defDepthStencilSurface) {
         this->m_defDepthStencilSurface->Release();
         this->m_defDepthStencilSurface = nullptr;
+#ifdef WOWDECOMP_ARCH_64
+        this->m_defDepthStencilWidth = 0;
+        this->m_defDepthStencilHeight = 0;
+#endif
     }
 
     if (this->m_surface3B44) {
@@ -3300,7 +3381,10 @@ void CGxDeviceD3d::Draw(CGxBatch* batch, int32_t count) {
     uint32_t baseVertexIndex = 0;
 
     if (!this->m_caps.m_streamOffset) {
-        baseVertexIndex = this->m_primVertexFormatBuf[0]->m_index / this->m_primVertexFormatBuf[0]->m_itemSize;
+        CGxBuf* vbuf = this->m_primVertexFormatBuf[0];
+        if (vbuf && vbuf->m_index) {
+            baseVertexIndex = vbuf->m_index / vbuf->m_itemSize;
+        }
     }
 
     if (count) {
@@ -3833,21 +3917,17 @@ void CGxDeviceD3d::DeviceReadPixels(CiRect& rect, TSGrowableArray<CImVector>& pi
     LPDIRECT3DSURFACE9 surface = nullptr;
     HRESULT result;
 
-    if (this->m_format.m_multisampleCount < 2) {
-        result = this->m_d3dDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &surface);
-    } else {
-        RECT sourceRect = { rect.minX, rect.minY, static_cast<LONG>(width), static_cast<LONG>(height) };
+    RECT sourceRect = { rect.minX, rect.minY, rect.maxX, rect.maxY };
 
-        this->ICreateReadbackSurface();
+    this->ICreateReadbackSurface();
 
-        if (!this->m_surface3B44) {
-            return;
-        }
-
-        result = this->m_d3dDevice->StretchRect(this->m_defColorSurface, &sourceRect, this->m_surface3B44, &sourceRect, D3DTEXF_NONE);
-        surface = this->m_surface3B44;
-        surface->AddRef();
+    if (!this->m_surface3B44) {
+        return;
     }
+
+    result = this->m_d3dDevice->StretchRect(this->m_defColorSurface, &sourceRect, this->m_surface3B44, &sourceRect, D3DTEXF_NONE);
+    surface = this->m_surface3B44;
+    surface->AddRef();
 
     if (FAILED(result)) {
         return;
@@ -4081,13 +4161,24 @@ void CGxDeviceD3d::IShaderReload(CGxShader* shader, const char* path, const char
 // OFFSET: 0x006A7940
 void CGxDeviceD3d::ICreateDepthStencilSurface(uint32_t width, uint32_t height) {
     if (this->m_defDepthStencilSurface) {
+#ifdef WOWDECOMP_ARCH_64
+        if (this->m_defDepthStencilWidth >= width && this->m_defDepthStencilHeight >= height) {
+            return;
+        }
+#else
         D3DSURFACE_DESC desc;
 
         if (SUCCEEDED(this->m_defDepthStencilSurface->GetDesc(&desc)) && desc.Width >= width && desc.Height >= height) {
             return;
         }
+#endif
 
         this->m_defDepthStencilSurface->Release();
+        this->m_defDepthStencilSurface = nullptr;
+#ifdef WOWDECOMP_ARCH_64
+        this->m_defDepthStencilWidth = 0;
+        this->m_defDepthStencilHeight = 0;
+#endif
     }
 
     D3DFORMAT formats[3] = { D3DFMT_D24S8, D3DFMT_D24X8, D3DFMT_D32 };
@@ -4100,6 +4191,10 @@ void CGxDeviceD3d::ICreateDepthStencilSurface(uint32_t width, uint32_t height) {
         }
 
         if (this->m_defDepthStencilSurface) {
+#ifdef WOWDECOMP_ARCH_64
+            this->m_defDepthStencilWidth = width;
+            this->m_defDepthStencilHeight = height;
+#endif
             break;
         }
     }

@@ -1,5 +1,8 @@
 #include <cmath>
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <xmmintrin.h>
+#endif
 #include "Engine/Source/Tempest/C33Matrix.h"
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
@@ -87,11 +90,19 @@ C4Quaternion C4Quaternion::Slerp(float t, const C4Quaternion& a, const C4Quatern
         cosine = -cosine;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    float sine = sqrtf(fabsf(1.0f - cosine * cosine));
+#else
     float sine = sqrt(fabs(1.0f - cosine * cosine));
+#endif
 
     C4Quaternion result;
 
+#ifdef WOWDECOMP_ARCH_64
+    if (fabsf(sine) < 0.00000047683716f) {
+#else
     if (fabs(sine) < 0.00000047683716f) {
+#endif
         result.x = a.x;
         result.y = a.y;
         result.z = a.z;
@@ -99,10 +110,17 @@ C4Quaternion C4Quaternion::Slerp(float t, const C4Quaternion& a, const C4Quatern
         return result;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    float angle = atan2f(sine, cosine);
+    float scale = 1.0f / sine;
+    float wa = sinf((1.0f - t) * angle) * scale;
+    float wb = scale * sinf(t * angle) * sign;
+#else
     float angle = atan2(sine, cosine);
     float scale = 1.0f / sine;
     float wa = sin((1.0f - t) * angle) * scale;
     float wb = scale * sin(t * angle) * sign;
+#endif
 
     result.x = b.x * wb + a.x * wa;
     result.y = wb * b.y + a.y * wa;
@@ -114,6 +132,22 @@ C4Quaternion C4Quaternion::Slerp(float t, const C4Quaternion& a, const C4Quatern
 // VERIFY: 1afec70e manual
 // OFFSET: 0x00982570
 void C4Quaternion::NormalizeApprox() {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 q = _mm_loadu_ps(&this->x);
+    __m128 sq = _mm_mul_ps(q, q);
+    __m128 shuf = _mm_shuffle_ps(sq, sq, _MM_SHUFFLE(2, 3, 0, 1));
+    __m128 sums = _mm_add_ps(sq, shuf);
+    shuf = _mm_movehl_ps(shuf, sums);
+    __m128 lenSq = _mm_add_ss(sums, shuf);
+    if (_mm_cvtss_f32(lenSq) > 1.0e-20f) {
+        __m128 r = _mm_rsqrt_ss(lenSq);
+        // One Newton-Raphson step for full single-precision accuracy: r = r * (1.5 - 0.5 * lenSq * r * r)
+        __m128 halfLen = _mm_mul_ss(_mm_set_ss(0.5f), lenSq);
+        r = _mm_mul_ss(r, _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(halfLen, _mm_mul_ss(r, r))));
+        __m128 scale = _mm_shuffle_ps(r, r, _MM_SHUFFLE(0, 0, 0, 0));
+        _mm_storeu_ps(&this->x, _mm_mul_ps(q, scale));
+    }
+#else
     float length = this->w * this->w + this->z * this->z + this->y * this->y + this->x * this->x;
     float scale = 1.021435f - (length - 0.95906597f) * 0.532516f;
 
@@ -129,11 +163,32 @@ void C4Quaternion::NormalizeApprox() {
     this->y = this->y * scale;
     this->z = scale * this->z;
     this->w = scale * this->w;
+#endif
 }
 
 // VERIFY: 7bdd0dd3 manual
 // OFFSET: 0x00982630
 C4Quaternion C4Quaternion::Nlerp(float t, const C4Quaternion& a, const C4Quaternion& b) {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 va = _mm_loadu_ps(&a.x);
+    __m128 vb = _mm_loadu_ps(&b.x);
+    __m128 vt = _mm_set1_ps(t);
+    __m128 q = _mm_add_ps(_mm_mul_ps(_mm_sub_ps(vb, va), vt), va);
+    __m128 sq = _mm_mul_ps(q, q);
+    __m128 shuf = _mm_shuffle_ps(sq, sq, _MM_SHUFFLE(2, 3, 0, 1));
+    __m128 sums = _mm_add_ps(sq, shuf);
+    shuf = _mm_movehl_ps(shuf, sums);
+    __m128 lenSq = _mm_add_ss(sums, shuf);
+    if (_mm_cvtss_f32(lenSq) > 1.0e-20f) {
+        __m128 r = _mm_rsqrt_ss(lenSq);
+        __m128 halfLen = _mm_mul_ss(_mm_set_ss(0.5f), lenSq);
+        r = _mm_mul_ss(r, _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(halfLen, _mm_mul_ss(r, r))));
+        q = _mm_mul_ps(q, _mm_shuffle_ps(r, r, _MM_SHUFFLE(0, 0, 0, 0)));
+    }
+    C4Quaternion result;
+    _mm_storeu_ps(&result.x, q);
+    return result;
+#else
     C4Quaternion result;
     result.x = (b.x - a.x) * t + a.x;
     result.y = (b.y - a.y) * t + a.y;
@@ -141,6 +196,7 @@ C4Quaternion C4Quaternion::Nlerp(float t, const C4Quaternion& a, const C4Quatern
     result.w = (b.w - a.w) * t + a.w;
     result.NormalizeApprox();
     return result;
+#endif
 }
 
 // VERIFY: df043799 manual

@@ -196,6 +196,7 @@ int32_t STORMAPI SRegLoadValue(const char* keyname, const char* valuename, uint3
 int32_t STORMAPI SRegSaveString(const char* keyname, const char* valuename, uint32_t flags, const char* string);
 int32_t STORMAPI SRegSaveValue(const char* keyname, const char* valuename, uint32_t flags, uint32_t value);
 
+void STORMAPI SRgnClear(HSRGN handle);
 void STORMAPI SRgnCombineRectf(HSRGN handle, const RECTF* rect, void* param, int32_t combinemode);
 void STORMAPI SRgnCreate(HSRGN* handle, uint32_t reserved);
 void STORMAPI SRgnDelete(HSRGN handle);

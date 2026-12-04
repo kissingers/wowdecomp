@@ -200,6 +200,9 @@ class CGxDeviceD3d : public CGxDevice {
         /* 0000 */ uint32_t m_count;
         /* 0004 */ D3DVERTEXELEMENT9 m_elements [15];
         /* 007C */ IDirect3DVertexDeclaration9* m_d3dDecl;
+#ifdef WOWDECOMP_ARCH_64
+        uint64_t m_hash;
+#endif
 
         bool Compare(const D3DVERTEXELEMENT9* elements, uint32_t count);
     };
@@ -243,6 +246,10 @@ class CGxDeviceD3d : public CGxDevice {
     /* 3BA4 */ uint32_t m_d3dVertexStreamStride [8];
     /* 3BC4 */ uint32_t m_deviceStates [DeviceStates_Last];
     /* 3E9C */ bool m_texEnabled [8];
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t m_defDepthStencilWidth;
+    uint32_t m_defDepthStencilHeight;
+#endif
 
     virtual void ITexMarkAsUpdated(CGxTex* texId);
     virtual void IRsSendToHw(EGxRenderState which);

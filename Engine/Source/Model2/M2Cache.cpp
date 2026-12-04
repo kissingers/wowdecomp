@@ -3,6 +3,9 @@
 #include <cstring>
 #include <new>
 #include "Engine/Source/Model2/M2Cache.h"
+#ifdef WOWDECOMP_ARCH_64
+#include "Engine/Source/Base/JobSystem.h"
+#endif
 #include "Engine/Source/Base/ObjectAlloc.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
@@ -83,7 +86,7 @@ uint32_t STORMAPI CM2Cache::ThreadProc(void* param) {
 // VERIFY: c0d77014 auto
 // OFFSET: 0x0081C060
 void M2SetGlobalOptFlags(uint32_t flags) {
-    s_cache.m_flags |= flags & 0xE000;
+    s_cache.m_flags = (s_cache.m_flags & ~0xE000u) | (flags & 0xE000u);
 }
 
 // VERIFY: 01e775e8 manual
@@ -124,6 +127,9 @@ int32_t CM2Cache::Initialize(uint32_t flags) {
         this->m_threadDone.Reset();
         this->m_propContext = PropGetSelectedContext();
         SThread::Create(CM2Cache::ThreadProc, this, this->m_thread, const_cast<char*>("Model2"), 0);
+#ifdef WOWDECOMP_ARCH_64
+        RenderJobSystem::Initialize();
+#endif
     }
 
     if (flags & 8) {
@@ -198,6 +204,9 @@ void CM2Cache::GarbageCollect(int32_t force) {
 // VERIFY: 370cb080 auto
 // OFFSET: 0x0081C300
 void CM2Cache::Destroy() {
+#ifdef WOWDECOMP_ARCH_64
+    RenderJobSystem::Shutdown();
+#endif
     if (this->m_flags & 4) {
         this->m_flags |= 0x800;
         this->m_threadStart.Set();

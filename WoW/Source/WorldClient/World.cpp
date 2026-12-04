@@ -4,6 +4,10 @@
 #include <new>
 #include <algorithm>
 #include <cmath>
+#ifdef WOWDECOMP_ARCH_64
+#include <vector>
+#include "Engine/Source/Base/JobSystem.h"
+#endif
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Streaming/Streaming.h"
 #include "Engine/Source/Base/Handle.h"
@@ -2997,6 +3001,84 @@ void CWorldScene::RenderMapObjDefGroups() {
     CWorldScene::frustumStack[CWorldScene::frustumIndex] = CWorldScene::frustumStack[CWorldScene::frustumIndex - 1];
     CShadowCache::SetShadowMapGenericGlobal();
 
+#ifdef WOWDECOMP_ARCH_64
+    static std::vector<CMapObjDefGroup*> s_renderGroups;
+    static std::vector<CM2Lighting> s_groupLightings;
+    s_renderGroups.clear();
+
+    for (CMapObjDefGroup* group = CWorldScene::sortTable.m_mapObjDefGroup.Head(); group; ) {
+        CMapObjDefGroup* next = CWorldScene::sortTable.m_mapObjDefGroup.Next(group);
+        group->m_sortTableLink.Unlink();
+        s_renderGroups.push_back(group);
+        group = next;
+    }
+
+    const uint32_t groupCount = static_cast<uint32_t>(s_renderGroups.size());
+    const bool precomputeLighting = (CWorld::enables & Enable_MapObjs) && groupCount >= 4 && RenderJobSystem::GetWorkerCount() > 0;
+
+    if (precomputeLighting) {
+        s_groupLightings.resize(groupCount);
+        CMapObjDefGroup* const* groups = s_renderGroups.data();
+        CM2Lighting* lightings = s_groupLightings.data();
+        const CM2Scene* m2Scene = World::s_m2Scene;
+
+        RenderJobSystem::ParallelFor(groupCount, 2, [groups, lightings, m2Scene](uint32_t begin, uint32_t end, uint32_t) {
+            for (uint32_t i = begin; i < end; i++) {
+                CMapObjDefGroup* group = groups[i];
+                lightings[i] = CM2Lighting(group->m_sphere);
+                m2Scene->SelectLightsReadOnly(&lightings[i]);
+                group->SelectLights(&lightings[i]);
+            }
+        });
+    }
+
+    for (uint32_t i = 0; i < groupCount; i++) {
+        CMapObjDefGroup* group = s_renderGroups[i];
+        CMapObjDef* mapObjDef = static_cast<CMapObjDef*>(group->m_parentLinkList.Head()->m_ref);
+        CMapObj* mapObj = mapObjDef->m_owner;
+
+        if (CWorld::enables & Enable_MapObjs) {
+            C44Matrix view;
+            C3Vector offset(-CWorldScene::s_activeWorldView.x, -CWorldScene::s_activeWorldView.y, -CWorldScene::s_activeWorldView.z);
+            view.Translate(offset);
+            C44Matrix world = mapObjDef->m_mat * view;
+            CWorldScene::SetWorldProjection(world);
+
+            int32_t interior = (group->m_flags >> 15) & 1;
+
+            if (group->m_liquidInstance && group->m_liquidInstance->m_environment) {
+                group->m_liquidInstance->m_environment->SetInteriorFog(interior);
+            }
+
+            if (precomputeLighting) {
+                CWorldScene::SetupLighting(&s_groupLightings[i], &CWorldScene::s_activeWorldView);
+            } else {
+                CM2Lighting lighting(group->m_sphere);
+                World::s_m2Scene->SelectLights(&lighting);
+                group->SelectLights(&lighting);
+                CWorldScene::SetupLighting(&lighting, &CWorldScene::s_activeWorldView);
+            }
+
+            DayNight::DNInfo* info = DayNight::GetInfo();
+
+            if (static_cast<uint32_t>(mapObjDef->m_objectGuid.m_guid) && mapObjDef->m_objectGuid == s_highlightedObjectGuid) {
+                CMapObj::SetEmissiveAmbient(info->m_light1.m_ambient);
+            }
+
+            s_curGroupIsInterior = interior;
+            mapObj->RenderGroup(group->m_groupNum, mapObjDef->m_invMat, &group->m_frustumList);
+        }
+
+        CWFrustum* frustum = group->m_frustumList.Head();
+
+        while (frustum) {
+            CWFrustum* nextFrustum = group->m_frustumList.Next(frustum);
+            frustum->m_link.Unlink();
+            CWorldScene::frustumFreeList.LinkToTail(frustum);
+            frustum = nextFrustum;
+        }
+    }
+#else
     CMapObjDefGroup* group = CWorldScene::sortTable.m_mapObjDefGroup.Head();
 
     while (group) {
@@ -3044,6 +3126,7 @@ void CWorldScene::RenderMapObjDefGroups() {
 
         group = next;
     }
+#endif
 
     CWorldScene::frustumIndex--;
     g_theGxDevicePtr->RsPop();
@@ -4080,6 +4163,212 @@ void CWorldScene::CullMapObjDefGroups(CSortEntry* entry, CRect* rect, uint32_t i
 // VERIFY: da3cee1d manual
 // OFFSET: 0x0079A260
 void CWorldScene::CullMapObjDefGroup() {
+#ifdef WOWDECOMP_ARCH_64
+    struct GroupCullTask {
+        CMapObjDefGroup* group;
+        CWFrustum* frustum;
+        uint16_t fadeLevel;
+        int32_t interior;
+    };
+    struct DoodadCullHit {
+        CMapDoodadDef* doodad;
+        uint8_t passedFrustum;
+    };
+    struct GroupCullResult {
+        std::vector<CMapDoodadDef*> unpreparedDoodads;
+        std::vector<DoodadCullHit> doodadHits;
+        std::vector<CMapEntity*> visibleEntities;
+    };
+
+    static std::vector<GroupCullTask> s_tasks;
+    static std::vector<GroupCullResult> s_results;
+    s_tasks.clear();
+
+    for (CMapObjDefGroup* group = CWorldScene::sortTable.m_mapObjDefGroup.Head(); group; group = CWorldScene::sortTable.m_mapObjDefGroup.Next(group)) {
+        CMapObjDef* mapObjDef = static_cast<CMapObjDef*>(group->m_parentLinkList.Head()->m_ref);
+        uint32_t groupFlags = mapObjDef->m_owner->GetGroupFlags(group->m_groupNum);
+
+        if (mapObjDef != CWorldScene::s_viewerMapObjDef && (groupFlags & 0x10008)) {
+            continue;
+        }
+
+        GroupCullTask task;
+        task.group = group;
+        task.frustum = group->m_frustumList.Head();
+        task.fadeLevel = CWorldView::GetFadeLevelForDistance(group->m_distanceToCamera);
+        task.interior = group->m_flags & MAPOBJ_FLAG_INT_FOG;
+        s_tasks.push_back(task);
+    }
+
+    const uint32_t taskCount = static_cast<uint32_t>(s_tasks.size());
+
+    if (taskCount >= 4 && RenderJobSystem::GetWorkerCount() > 0) {
+        if (s_results.size() < taskCount) {
+            s_results.resize(taskCount);
+        }
+
+        const GroupCullTask* tasks = s_tasks.data();
+        GroupCullResult* results = s_results.data();
+        const uint32_t passStamp = CWorldScene::s_cullPassStamp;
+
+        RenderJobSystem::ParallelFor(taskCount, 1, [tasks, results, passStamp](uint32_t begin, uint32_t end, uint32_t) {
+            for (uint32_t i = begin; i < end; i++) {
+                const GroupCullTask& task = tasks[i];
+                GroupCullResult& res = results[i];
+                res.unpreparedDoodads.clear();
+                res.doodadHits.clear();
+                res.visibleEntities.clear();
+
+                // Read-only interior doodad frustum tests
+                for (CMapBaseObjLink* link = task.group->m_doodadDefLinkList.Head(); link; link = task.group->m_doodadDefLinkList.Next(link)) {
+                    CMapDoodadDef* doodadDef = static_cast<CMapDoodadDef*>(link->m_owner);
+
+                    if (doodadDef->m_fadeLevel < task.fadeLevel) {
+                        continue;
+                    }
+
+                    if (!doodadDef->m_model || !(doodadDef->m_flags & MAPOBJ_FLAG_PREPARED)) {
+                        res.unpreparedDoodads.push_back(doodadDef);
+                        continue;
+                    }
+
+                    const bool needsStamp = (doodadDef->m_cullPassStamp != passStamp);
+                    if (!needsStamp && !doodadDef->m_culled) {
+                        continue;
+                    }
+
+                    uint8_t passed = 0;
+                    for (CWFrustum* test = task.frustum; test; test = test->m_link.Next()) {
+                        if (test->Cull(doodadDef->m_sphere.c, doodadDef->m_sphere.r)) {
+                            passed = 1;
+                            break;
+                        }
+                    }
+
+                    if (needsStamp || passed) {
+                        res.doodadHits.push_back({ doodadDef, passed });
+                    }
+                }
+
+                // Read-only interior entity frustum tests
+                for (CMapBaseObjLink* link = task.group->m_entityLinkList.Head(); link; link = task.group->m_entityLinkList.Next(link)) {
+                    CMapEntity* entity = static_cast<CMapEntity*>(link->m_owner);
+                    uint32_t entityFlags = entity->m_staticFlags;
+
+                    if (!(entityFlags & 0x1) || !entity->m_culled || (entityFlags & 0x4)) {
+                        continue;
+                    }
+
+                    for (CWFrustum* test = task.frustum; test; test = test->m_link.Next()) {
+                        if (test->Cull(entity->m_sphere.c, entity->m_sphere.r)) {
+                            res.visibleEntities.push_back(entity);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        // Deterministic main-thread commit in exact original group order
+        for (uint32_t i = 0; i < taskCount; i++) {
+            const GroupCullTask& task = s_tasks[i];
+            const GroupCullResult& res = s_results[i];
+
+            for (CMapDoodadDef* doodadDef : res.unpreparedDoodads) {
+                CAaBox box;
+                CAaBox bounds = doodadDef->m_model->m_shared->m_boundingBox;
+                CWorldMath::TransformAABox(doodadDef->m_mat, bounds, box);
+                CWorldScene::s_barrier.AddBarrier(box, 10.0f);
+            }
+
+            for (const DoodadCullHit& hit : res.doodadHits) {
+                CMapDoodadDef* doodadDef = hit.doodad;
+
+                if (doodadDef->m_cullPassStamp != CWorldScene::s_cullPassStamp) {
+                    doodadDef->m_cullPassStamp = CWorldScene::s_cullPassStamp;
+                    doodadDef->m_culled = 1;
+                    int32_t animate = 1;
+
+                    if (!(doodadDef->m_staticFlags & 0x400)) {
+                        float dz = doodadDef->m_sphere.c.z - CWorldScene::s_activeWorldView.z;
+                        float dy = doodadDef->m_sphere.c.y - CWorldScene::s_activeWorldView.y;
+                        float dx = doodadDef->m_sphere.c.x - CWorldScene::s_activeWorldView.x;
+
+                        if (dx * dx + (dy * dy + dz * dz) >= 100.0f) {
+                            animate = 0;
+                        }
+                    }
+
+                    doodadDef->m_model->SetAnimating(animate);
+                }
+
+                if (!doodadDef->m_culled || !hit.passedFrustum) {
+                    continue;
+                }
+
+                doodadDef->m_culled = 0;
+
+                if (task.interior) {
+                    doodadDef->m_flags = static_cast<MapObjFlag>(doodadDef->m_flags | MAPOBJ_FLAG_INT_FOG);
+                } else {
+                    doodadDef->m_flags = static_cast<MapObjFlag>(doodadDef->m_flags & ~MAPOBJ_FLAG_INT_FOG);
+                }
+
+                CWorldScene::AddDoodadDefModelToModelScene(doodadDef);
+                CWorldScene::nDoodadsRendered++;
+            }
+
+            if (!res.visibleEntities.empty()) {
+                s_entityCanLink = 0;
+                for (CMapEntity* entity : res.visibleEntities) {
+                    uint32_t entityFlags = entity->m_staticFlags;
+                    if (!(entityFlags & 0x1) || !entity->m_culled || (entityFlags & 0x4)) {
+                        continue;
+                    }
+
+                    entity->m_sortEntryLink.Unlink();
+                    entity->m_culled = 0;
+
+                    if (task.interior) {
+                        entity->m_flags = static_cast<MapObjFlag>(entity->m_flags | MAPOBJ_FLAG_INT_FOG);
+                    } else {
+                        entity->m_flags = static_cast<MapObjFlag>(entity->m_flags & ~MAPOBJ_FLAG_INT_FOG);
+                    }
+
+                    CM2Model* model = entity->m_model;
+                    if (model) {
+                        model->SetAnimating(1);
+                        uint32_t lit = !(entity->m_staticFlags & 0x4);
+                        uint32_t flags = model->m_fFlags;
+
+                        if (model->m_attachParent) {
+                            flags = (flags & ~0x80) | (lit << 7);
+                            flags = (flags & ~0x20000) | (lit << 17);
+                        } else {
+                            flags = (flags & ~0x8) | (lit << 3);
+                            flags = (flags & ~0x10000) | (lit << 16);
+                        }
+
+                        model->m_fFlags = flags;
+                        model->m_lightingCallback = CMapStaticEntity::ModelLightingCallback;
+                        model->m_lightingArg = entity;
+                    }
+
+                    if (!entity->m_func || entity->m_func(entity->m_funcParam, 5, entity->m_funcParam64, entity->m_funcParam32)) {
+                        CWorldScene::sortTable.m_visibleEntityList.LinkToTail(entity);
+                    }
+                }
+                s_entityCanLink = 1;
+            }
+        }
+    } else {
+        for (uint32_t i = 0; i < taskCount; i++) {
+            const GroupCullTask& task = s_tasks[i];
+            CWorldScene::CullDoodadsInterior(&task.group->m_doodadDefLinkList, task.frustum, task.fadeLevel, task.interior);
+            CWorldScene::CullEntitysInterior(&task.group->m_entityLinkList, task.frustum, 0, task.interior);
+        }
+    }
+#else
     for (CMapObjDefGroup* group = CWorldScene::sortTable.m_mapObjDefGroup.Head(); group; group = CWorldScene::sortTable.m_mapObjDefGroup.Next(group)) {
         CMapObjDef* mapObjDef = static_cast<CMapObjDef*>(group->m_parentLinkList.Head()->m_ref);
         uint32_t groupFlags = mapObjDef->m_owner->GetGroupFlags(group->m_groupNum);
@@ -4093,6 +4382,7 @@ void CWorldScene::CullMapObjDefGroup() {
         CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, group->m_flags & MAPOBJ_FLAG_INT_FOG);
         CWorldScene::CullEntitysInterior(&group->m_entityLinkList, group->m_frustumList.Head(), 0, interior);
     }
+#endif
 }
 
 // VERIFY: ce664a92 manual
