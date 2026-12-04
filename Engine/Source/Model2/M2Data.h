@@ -10,6 +10,9 @@
 #include "Engine/Source/Tempest/CAaBox.h"
 #include "Engine/Source/Tempest/CRange.h"
 
+// Defined in M2Data.cpp; reports a model array whose target a 32-bit offset cannot reach.
+[[noreturn]] void M2ArrayOffsetOverflow(const void* array, const void* data);
+
 template <class T>
 class M2Array {
     public:
@@ -373,7 +376,15 @@ inline T& M2Array<T>::operator[](uint32_t index) const {
 
 template <class T>
 inline T* M2Array<T>::Data() const {
-    return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(this) + static_cast<intptr_t>(static_cast<int32_t>(this->m_offset)));
+    uintptr_t address = reinterpret_cast<uintptr_t>(this);
+
+    if (this->m_offset & 0x80000000u) {
+        address -= static_cast<uintptr_t>(0u - this->m_offset);
+    } else {
+        address += static_cast<uintptr_t>(this->m_offset);
+    }
+
+    return reinterpret_cast<T*>(address);
 }
 
 template <class T>
@@ -383,7 +394,33 @@ inline void M2Array<T>::Relocate(const void* base) {
 
 template <class T>
 inline void M2Array<T>::Set(const T* data) {
-    this->m_offset = data ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data) - reinterpret_cast<uintptr_t>(this)) : 0;
+    if (!data) {
+        this->m_offset = 0;
+        return;
+    }
+
+    uintptr_t arrayAddress = reinterpret_cast<uintptr_t>(this);
+    uintptr_t dataAddress = reinterpret_cast<uintptr_t>(data);
+
+    if (dataAddress >= arrayAddress) {
+        uintptr_t distance = dataAddress - arrayAddress;
+
+        // Positive offsets can represent at most INT32_MAX bytes.
+        if (distance > 0x7FFFFFFFu) {
+            M2ArrayOffsetOverflow(this, data);
+        }
+
+        this->m_offset = static_cast<uint32_t>(distance);
+    } else {
+        uintptr_t distance = arrayAddress - dataAddress;
+
+        // Negative offsets can represent one additional byte: INT32_MIN.
+        if (distance > 0x80000000u) {
+            M2ArrayOffsetOverflow(this, data);
+        }
+
+        this->m_offset = 0u - static_cast<uint32_t>(distance);
+    }
 }
 
 #endif

@@ -2265,6 +2265,13 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
     }
 
     uint32_t* keys = times.Data();
+    if (time < keys[0]) {
+        key0 = 0;
+        key1 = 0;
+        ratio = 0.0f;
+        return;
+    }
+
     uint32_t key = key0;
     uint32_t delta = time - keys[key];
 
@@ -2290,7 +2297,8 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
                 uint32_t mid = (high + key) >> 1;
 
                 if (time < keys[mid]) {
-                    high = mid - 1;
+                    // Keep lower bound at zero for malformed/unsorted tracks rather than wrapping unsigned high.
+                    high = mid ? mid - 1 : 0;
                 } else {
                     key = mid + 1;
 

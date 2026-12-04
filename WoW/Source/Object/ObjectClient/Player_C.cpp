@@ -9980,8 +9980,13 @@ static void SwapItemsStatsCallback(int32_t id, const WOWGUID& guid, void* param,
             continue;
         }
 
+        WOWGUID srcContainer = swap.m_srcContainer;
+        uint32_t srcSlot = swap.m_srcSlot;
+        WOWGUID dstContainer = swap.m_dstContainer;
+        uint32_t dstSlot = swap.m_dstSlot;
+
         if (stats && player) {
-            player->SwapItems(WOWGUID(), swap.m_srcContainer, swap.m_srcSlot, swap.m_dstContainer, swap.m_dstSlot, 0);
+            player->SwapItems(WOWGUID(), srcContainer, srcSlot, dstContainer, dstSlot, 0);
         }
 
         ITEMSWAP& entry = s_itemSwaps.m_data[i];

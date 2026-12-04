@@ -4372,9 +4372,10 @@ void CGxDeviceOpenGl::ITexMarkAsUpdated(CGxTex* texId, uint32_t tmu) {
             uint32_t levelCount = 0;
 
             for (uint32_t mip = baseMip; mip != mipCount; mip++, levelCount++) {
+                texels = nullptr;
                 texId->m_userFunc(GxTex_Latch, mipWidth, mipHeight, face, mip, texId->m_userArg, texelStrideInBytes, texels);
 
-                if (!texId->m_flags.m_renderTarget) {
+                if (texels && !texId->m_flags.m_renderTarget) {
                     this->ITexDownload(texId, mipWidth, mipHeight, face, mip, baseMip, texelStrideInBytes, texels);
                 }
 

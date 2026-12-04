@@ -906,6 +906,11 @@ static int32_t Script_UnitPower(lua_State* L) {
     if (unit) {
         if (powerType == 7) {
             powerType = unit->m_unit->m_unitFieldBytes0[3];
+
+            if (powerType >= NUM_POWER_TYPES) {
+                lua_pushnumber(L, 0.0);
+                return 1;
+            }
         }
 
         if ((!(unit->m_unit->m_unitDynamicFlags & 0x20) || CGGameUI::IsRaidMemberOrPet(unit->m_obj->m_guid)) && (powerType == unit->m_unit->m_unitFieldBytes0[3] || unit->IsActivePlayer())) {
@@ -953,6 +958,11 @@ static int32_t Script_UnitPowerMax(lua_State* L) {
     if (unit) {
         if (powerType == 7) {
             powerType = unit->m_unit->m_unitFieldBytes0[3];
+
+            if (powerType >= NUM_POWER_TYPES) {
+                lua_pushnumber(L, 0.0);
+                return 1;
+            }
         }
 
         power = unit->m_unit->m_unitFieldMaxpower[powerType] / Spell_C_GetPowerDisplayMod(static_cast<POWER_TYPE>(powerType));

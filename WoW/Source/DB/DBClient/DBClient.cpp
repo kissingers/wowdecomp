@@ -1,9 +1,12 @@
 #include "WoW/Source/DB/DBClient/DBClient.h"
+#include <map>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/IConsole.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/Storm/H/stpl.h"
+#include "WoW/Source/DB/DBClient/DBCacheInstances.h"
 #include "WoW/Source/DB/Rec/MapDifficultyRec.h"
+#include "WoW/Source/Object/ItemStats.h"
 
 // STATIC: 0x00AD3028
 const char* g_localeNames[NUM_DB_LOCALES] = { "deDE", "enGB", "enUS", "esES", "frFR", "koKR", "zhCN", "zhTW", "enCN", "enTW", "esMX", "ruRU" };
@@ -304,6 +307,45 @@ WowClientDB<HolidayNamesRec> g_holidayNamesDB;
 
 // STATIC: 0x00AD3D28
 WowClientDB<HolidaysRec> g_holidaysDB;
+
+// Fall back to server ItemStats_C when Item.dbc omits a custom item so it does not show INV_Misc_QuestionMark.
+static std::map<int32_t, ItemRec> s_itemDBOverlay;
+
+static void ItemDBOverlayCallback(int32_t id, const WOWGUID& guid, void* param, bool success) {
+}
+
+template <>
+ItemRec* WowClientDB<ItemRec>::GetRecord(int32_t id) const {
+    if (this->m_recordsById && id >= this->m_minID && id <= this->m_maxID && this->m_recordsById[id - this->m_minID]) {
+        return this->m_recordsById[id - this->m_minID];
+    }
+
+    if (id <= 0 || !ClientServices::s_currentConnection) {
+        return nullptr;
+    }
+
+    WOWGUID none = WOWGUID();
+    ItemStats_C* stats = g_itemDBCache.GetRecord(id, none, &ItemDBOverlayCallback, nullptr, true);
+
+    if (!stats) {
+        return nullptr;
+    }
+
+    ItemRec& rec = s_itemDBOverlay[id];
+    rec.m_id = id;
+    rec.m_classID = static_cast<int32_t>(stats->m_class);
+    rec.m_subclassID = static_cast<int32_t>(stats->m_subClass);
+    rec.m_soundOverrideSubclassID = static_cast<int32_t>(stats->m_soundOverrideSubclass);
+    rec.m_material = static_cast<int32_t>(stats->m_material);
+    rec.m_displayInfoID = static_cast<int32_t>(stats->m_displayId);
+    rec.m_inventoryType = static_cast<int32_t>(stats->m_inventoryType);
+    rec.m_sheatheType = static_cast<int32_t>(stats->m_sheatheType);
+    return &rec;
+}
+
+void ClearItemDBOverlay() {
+    s_itemDBOverlay.clear();
+}
 
 // STATIC: 0x00AD3D4C
 WowClientDB<ItemRec> g_itemDB;

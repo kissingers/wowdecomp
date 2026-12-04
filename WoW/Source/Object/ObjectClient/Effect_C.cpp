@@ -672,7 +672,8 @@ void CEffect::ClearItemVisualEffect() {
     }
 
     if (this->m_pendingCacheId) {
-        g_itemDBCache.CancelCallback(this->m_pendingCacheId, CEffect::ApplyItemVisualByItemId, nullptr);
+        // InitProceduralEffect registers this callback with `this` as its param; cancelling with nullptr left the node active.
+        g_itemDBCache.CancelCallback(this->m_pendingCacheId, CEffect::ApplyItemVisualByItemId, this);
         this->m_pendingCacheId = 0;
     }
 

@@ -1346,6 +1346,23 @@ void CMapObj::RenderThruPortals(uint32_t groupNum, uint32_t fromGroup, CRect& nd
     s_coveredRects.SetCount(0);
 }
 
+// Resolves material shader id to a classic effect for non-unified render paths.
+static CShaderEffect* ResolveClassicShader(uint32_t shader) {
+    CShaderEffect* effect = nullptr;
+
+    if (shader < 7) {
+        effect = CMapObj::s_classicShaders[shader];
+    } else if (shader < 13) {
+        effect = CMapObj::s_classicShaders[shader - 7];
+    }
+
+    if (!effect) {
+        effect = CMapObj::s_classicShaders[0];
+    }
+
+    return effect;
+}
+
 // VERIFY: 687366c6 manual
 // OFFSET: 0x007AC6A0
 void CMapObj::ExteriorRender(CMapObjGroup* group, uint32_t index) {
@@ -1447,7 +1464,7 @@ void CMapObj::ExteriorRender(CMapObjGroup* group, uint32_t index) {
         GxRsSet(GxRs_BlendingMode, static_cast<int32_t>(material.m_blendMode));
         CShaderEffect::SetAlphaRefDefault();
         GxTexSetWrap(gxTex0, static_cast<EGxTexWrapMode>((material.m_flags & 0x40) == 0), static_cast<EGxTexWrapMode>((material.m_flags & 0x80) == 0));
-        CShaderEffect* effect = CMapObj::s_classicShaders[shader];
+        CShaderEffect* effect = ResolveClassicShader(shader);
         g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex0);
         g_theGxDevicePtr->RsSet(GxRs_Texture1, gxTex1);
         effect->SetCurrent();
@@ -1547,7 +1564,7 @@ void CMapObj::InteriorRender(CMapObjGroup* group, uint32_t index) {
         CMapObj::SetEmissiveColor(emissive);
 
         GxTexSetWrap(gxTex0, static_cast<EGxTexWrapMode>((material.m_flags & 0x40) == 0), static_cast<EGxTexWrapMode>((material.m_flags & 0x80) == 0));
-        CShaderEffect* effect = CMapObj::s_classicShaders[shader];
+        CShaderEffect* effect = ResolveClassicShader(shader);
         g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex0);
         g_theGxDevicePtr->RsSet(GxRs_Texture1, gxTex1);
         effect->SetCurrent();

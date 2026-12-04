@@ -1666,8 +1666,23 @@ int32_t CM2Shared::LoadSkinProfile(uint32_t profile) {
 
 // INLINED
 uint32_t CM2Shared::GetSkinProfileIndex(uint32_t maxBones) {
-    for (uint32_t i = 0; i < this->m_data->m_numSkinProfiles; i++) {
-        if (s_skinProfileBoneCounts[4 - this->m_data->m_numSkinProfiles + i] <= maxBones) {
+    const uint32_t skinProfileCount = this->m_data->m_numSkinProfiles;
+    const uint32_t supportedProfileCount = sizeof(s_skinProfileBoneCounts) / sizeof(s_skinProfileBoneCounts[0]);
+
+    if (skinProfileCount == 0) {
+        return 0xFFFFFFFF;
+    }
+
+    // M2 files with more profiles than the client knows about (HD packs ship 6 or 8) would underflow
+    // the unsigned index below; skip leading profiles so the remainder align with the 4-profile table.
+    uint32_t firstProfile = skinProfileCount > supportedProfileCount ? skinProfileCount - supportedProfileCount : 0;
+
+    if (firstProfile) {
+        DebugLog("Skin profile count %u exceeds %u, using profiles %u..%u: %s", skinProfileCount, supportedProfileCount, firstProfile, skinProfileCount - 1, this->m_fileName);
+    }
+
+    for (uint32_t i = firstProfile; i < skinProfileCount; i++) {
+        if (s_skinProfileBoneCounts[supportedProfileCount - skinProfileCount + i] <= maxBones) {
             return i;
         }
     }

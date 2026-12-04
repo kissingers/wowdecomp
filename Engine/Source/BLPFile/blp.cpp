@@ -957,8 +957,16 @@ int32_t CBLPFile::LockChain2(const char* fileName, PIXEL_FORMAT format, MipBits*
         }
 
         if (!setImages) {
-            for (uint32_t i = 0; this->m_header.m_mipSizes[i]; i++) {
-                images[i].m_mip[0] = reinterpret_cast<C4Pixel*>(static_cast<uint8_t*>(this->m_inMemoryImage) + this->m_header.m_mipOffsets[i]);
+            // images[0] is mipLevel: read file slots from mipLevel onwards and null any trailing slots.
+            uint32_t levelCount = CalcLevelCount(this->Width(mipLevel), this->Height(mipLevel));
+            uint32_t i = 0;
+
+            for (; i < levelCount && mipLevel + i < BLP_MIP_SLOTS && this->m_header.m_mipSizes[mipLevel + i]; i++) {
+                images[i].m_mip[0] = reinterpret_cast<C4Pixel*>(static_cast<uint8_t*>(this->m_inMemoryImage) + this->m_header.m_mipOffsets[mipLevel + i]);
+            }
+
+            for (; i < levelCount; i++) {
+                images[i].m_mip[0] = nullptr;
             }
 
             this->m_inMemoryImage = nullptr;

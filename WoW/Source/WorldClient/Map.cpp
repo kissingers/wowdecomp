@@ -2022,6 +2022,11 @@ void CMap::PreUpdateAreas(bool addToScene) {
         CMapBaseObjLink* next = CMap::s_unk_ADFBEC.Next(link);
 
         if (area->m_index.x >= minX && area->m_index.x <= maxX && area->m_index.y >= minY && area->m_index.y <= maxY) {
+            if (entryCount >= 64 * 64) {
+                link = next;
+                continue;
+            }
+
             C2Vector pos(World::s_currentWorldPos.x, World::s_currentWorldPos.y);
             entries[entryCount].m_dist = NTempest::DistanceSquared(area->m_bounds, pos);
             entries[entryCount].m_area = area;
@@ -2038,7 +2043,7 @@ void CMap::PreUpdateAreas(bool addToScene) {
         for (int32_t x = minX < 0 ? 0 : minX; x <= maxX && x < 64; x++) {
             int32_t index = 64 * y + x;
 
-            if ((CMap::m_areaInfo[index].m_flags & 1) && !CMap::m_areaTable[index]) {
+            if ((CMap::m_areaInfo[index].m_flags & 1) && !CMap::m_areaTable[index] && entryCount < 64 * 64) {
                 CMapArea* area = CMap::PrepareArea(x, y);
                 C2Vector pos(World::s_currentWorldPos.x, World::s_currentWorldPos.y);
                 entries[entryCount].m_area = area;

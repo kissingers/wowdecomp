@@ -1,5 +1,6 @@
 #include "GossipInfo.h"
 #include <cstdint>
+#include <iterator>
 #include "Engine/Source/FrameScript/FrameScript.h"
 #include "Engine/Source/FrameScript/FrameScript_Object.h"
 #include "Engine/Source/lua-5.1/src/lua.h"
@@ -74,7 +75,8 @@ static int32_t Script_GetGossipOptions(lua_State* L) {
         if (option && option->m_index >= 0) {
             lua_checkstack(L, 2);
             lua_pushstring(L, option->m_text);
-            lua_pushstring(L, s_gossipTypes[option->m_type]);
+            const char* type = static_cast<size_t>(option->m_type) < std::size(s_gossipTypes) ? s_gossipTypes[option->m_type] : "gossip";
+            lua_pushstring(L, type);
             count++;
         }
     }
