@@ -47,7 +47,7 @@ int32_t OsWriteFile(HOSFILE file, const void* buffer, uint32_t bytesToWrite, uin
 // OFFSET: 0x00461BD0
 uint64_t OsGetFileSize(HOSFILE file) {
     Blizzard::File::FileInfo* info = Blizzard::File::GetFileInfo(reinterpret_cast<Blizzard::File::StreamRecord*>(file));
-    return info ? info->m_size : 0xFFFFFFFF;
+    return info ? info->m_size : UINT64_MAX;
 }
 
 // OFFSET: 0x00461C00

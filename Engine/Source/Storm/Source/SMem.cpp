@@ -27,7 +27,11 @@ void STORMAPI SMemSetDebugFlags(uint32_t flags, uint8_t changeMask) {
 // OFFSET: 0x0076E4E0
 static void FatalError(size_t bytes, const char* filename, int32_t linenumber) {
     char buffer[128];
+#if defined(WOWDECOMP_ARCH_64)
+    sprintf(buffer, "Requested %zu bytes of memory", bytes);
+#else
     sprintf(buffer, "Requested %u bytes of memory", static_cast<uint32_t>(bytes));
+#endif
 
     SErrDisplayError(STORM_ERROR_NOT_ENOUGH_MEMORY, filename, linenumber, buffer, s_exitonfailure == 0, 1, 0x11111111);
 
@@ -105,7 +109,11 @@ void* STORMAPI SMemReAlloc(void* ptr, size_t bytes, const char* filename, int32_
 #ifdef _DEBUG
     if (s_heaptracking && newptr != ptr) {
         size_t newsize = _msize(newptr);
+#if defined(WOWDECOMP_ARCH_64)
+        DebugLog(-1, "[%p] REALLOC %10zu bytes <-- [%p]/%zu, requested=%zu (%s: %d)\n", newptr, newsize, ptr, oldsize, bytes, filename, linenumber);
+#else
         DebugLog(-1, "[%08lx] REALLOC %10d bytes <-- [%08lx]/%d, requested=%d (%s: %d)\n", newptr, newsize, ptr, oldsize, bytes, filename, linenumber);
+#endif
     }
 #endif
 

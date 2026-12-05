@@ -2683,7 +2683,11 @@ int32_t CGxDeviceD3d9Ex::ICreateD3dDevice(const CGxFormat& format) {
     this->ISetCaps(format);
     this->Log(this->m_caps);
     CGxDevice::Log("\tNVAPI: %d", this->m_d3dNVAPI);
+#if defined(WOWDECOMP_ARCH_64)
+    CGxDevice::Log("\tstereoHandle: %p", this->m_d3dStereoHandle);
+#else
     CGxDevice::Log("\tstereoHandle: %x", this->m_d3dStereoHandle);
+#endif
 
     this->IStateSetD3DDefaults();
     this->DeviceSetGamma(this->m_gammaRamp);

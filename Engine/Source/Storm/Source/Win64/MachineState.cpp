@@ -714,7 +714,7 @@ static void sLogX86ManualStackTrace(void (*logLineProc)(void*, const char*, ...)
             DWORD_PTR* previous = ebp;
             ebp = reinterpret_cast<DWORD_PTR*>(ebp[0]);
 
-            if (reinterpret_cast<DWORD_PTR>(ebp) & 3) {
+            if (reinterpret_cast<DWORD_PTR>(ebp) & (sizeof(DWORD_PTR) - 1)) {
                 break;
             }
 

@@ -1685,7 +1685,11 @@ CGxDevice::~CGxDevice() {
     for (CGxTex* texId = this->m_textures.Head(); texId; texId = this->m_textures.Next(texId)) {
         if (texId->m_apiSpecificData) {
             char buffer[256];
+#if defined(WOWDECOMP_ARCH_64)
+            sprintf(buffer, "Unfreed texture (%d x %d) with user function address %016llx.", texId->m_width, texId->m_height, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(texId->m_userFunc)));
+#else
             sprintf(buffer, "Unfreed texture (%d x %d) with user function address %08x.", texId->m_width, texId->m_height, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(texId->m_userFunc)));
+#endif
             DebugLog(buffer);
         }
     }
