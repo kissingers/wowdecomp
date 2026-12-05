@@ -15,6 +15,167 @@ namespace FMOD
 {
 
 #ifdef FMOD_SUPPORT_SIMD
+#if defined(PLATFORM_WINDOWS64)
+#include <emmintrin.h>
+
+extern "C"
+{
+    void FMOD_DSP_Connection_MixMonoToStereo_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float lvolume, float rvolume)
+    {
+        const __m128 vL = _mm_set1_ps(lvolume);
+        const __m128 vR = _mm_set1_ps(rvolume);
+        unsigned int blocks = length >> 2;
+
+        while (blocks--)
+        {
+            __m128 m  = _mm_loadu_ps(inbuffer);
+            __m128 ml = _mm_mul_ps(m, vL);
+            __m128 mr = _mm_mul_ps(m, vR);
+            __m128 o0 = _mm_loadu_ps(outbuffer + 0);
+            __m128 o1 = _mm_loadu_ps(outbuffer + 4);
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(o0, _mm_unpacklo_ps(ml, mr)));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(o1, _mm_unpackhi_ps(ml, mr)));
+            inbuffer  += 4;
+            outbuffer += 8;
+        }
+
+        unsigned int rem = length & 3;
+        while (rem--)
+        {
+            float m = *inbuffer++;
+            outbuffer[0] += m * lvolume;
+            outbuffer[1] += m * rvolume;
+            outbuffer += 2;
+        }
+    }
+
+    void FMOD_DSP_Connection_MixStereoToStereo_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float lvolume, float rvolume)
+    {
+        const __m128 vVol = _mm_set_ps(rvolume, lvolume, rvolume, lvolume);
+        unsigned int blocks = length >> 1;
+
+        while (blocks--)
+        {
+            __m128 in4  = _mm_loadu_ps(inbuffer);
+            __m128 out4 = _mm_loadu_ps(outbuffer);
+            _mm_storeu_ps(outbuffer, _mm_add_ps(out4, _mm_mul_ps(in4, vVol)));
+            inbuffer  += 4;
+            outbuffer += 4;
+        }
+
+        if (length & 1)
+        {
+            outbuffer[0] += inbuffer[0] * lvolume;
+            outbuffer[1] += inbuffer[1] * rvolume;
+        }
+    }
+
+    void FMOD_DSP_Connection_MixMonoTo5_1_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume4to1, float *volume2to5)
+    {
+        const __m128 v0to3 = _mm_loadu_ps(volume0to3);
+        const __m128 v4to1 = _mm_loadu_ps(volume4to1);
+        const __m128 v2to5 = _mm_loadu_ps(volume2to5);
+        unsigned int blocks = length >> 1;
+
+        while (blocks--)
+        {
+            __m128 s0 = _mm_set1_ps(inbuffer[0]);
+            __m128 s1 = _mm_set1_ps(inbuffer[1]);
+            __m128 s01 = _mm_shuffle_ps(s0, s1, _MM_SHUFFLE(0, 0, 0, 0));
+
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(_mm_loadu_ps(outbuffer + 0), _mm_mul_ps(s0, v0to3)));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(_mm_loadu_ps(outbuffer + 4), _mm_mul_ps(s01, v4to1)));
+            _mm_storeu_ps(outbuffer + 8, _mm_add_ps(_mm_loadu_ps(outbuffer + 8), _mm_mul_ps(s1, v2to5)));
+            inbuffer  += 2;
+            outbuffer += 12;
+        }
+
+        if (length & 1)
+        {
+            float s = inbuffer[0];
+            outbuffer[0] += s * volume0to3[0];
+            outbuffer[1] += s * volume0to3[1];
+            outbuffer[2] += s * volume0to3[2];
+            outbuffer[3] += s * volume0to3[3];
+            outbuffer[4] += s * volume4to1[0];
+            outbuffer[5] += s * volume4to1[1];
+        }
+    }
+
+    void FMOD_DSP_Connection_Mix5_1To5_1_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume4to1, float *volume2to5)
+    {
+        const __m128 v0to3 = _mm_loadu_ps(volume0to3);
+        const __m128 v4to1 = _mm_loadu_ps(volume4to1);
+        const __m128 v2to5 = _mm_loadu_ps(volume2to5);
+        unsigned int blocks = length >> 1;
+
+        while (blocks--)
+        {
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(_mm_loadu_ps(outbuffer + 0), _mm_mul_ps(_mm_loadu_ps(inbuffer + 0), v0to3)));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(_mm_loadu_ps(outbuffer + 4), _mm_mul_ps(_mm_loadu_ps(inbuffer + 4), v4to1)));
+            _mm_storeu_ps(outbuffer + 8, _mm_add_ps(_mm_loadu_ps(outbuffer + 8), _mm_mul_ps(_mm_loadu_ps(inbuffer + 8), v2to5)));
+            inbuffer  += 12;
+            outbuffer += 12;
+        }
+
+        if (length & 1)
+        {
+            outbuffer[0] += inbuffer[0] * volume0to3[0];
+            outbuffer[1] += inbuffer[1] * volume0to3[1];
+            outbuffer[2] += inbuffer[2] * volume0to3[2];
+            outbuffer[3] += inbuffer[3] * volume0to3[3];
+            outbuffer[4] += inbuffer[4] * volume4to1[0];
+            outbuffer[5] += inbuffer[5] * volume4to1[1];
+        }
+    }
+
+    void FMOD_DSP_Connection_MixMonoTo7_1_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume4to7)
+    {
+        const __m128 v0to3 = _mm_loadu_ps(volume0to3);
+        const __m128 v4to7 = _mm_loadu_ps(volume4to7);
+
+        while (length--)
+        {
+            __m128 s = _mm_set1_ps(*inbuffer++);
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(_mm_loadu_ps(outbuffer + 0), _mm_mul_ps(s, v0to3)));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(_mm_loadu_ps(outbuffer + 4), _mm_mul_ps(s, v4to7)));
+            outbuffer += 8;
+        }
+    }
+
+    void FMOD_DSP_Connection_Mix7_1To7_1_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume4to7)
+    {
+        const __m128 v0to3 = _mm_loadu_ps(volume0to3);
+        const __m128 v4to7 = _mm_loadu_ps(volume4to7);
+
+        while (length--)
+        {
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(_mm_loadu_ps(outbuffer + 0), _mm_mul_ps(_mm_loadu_ps(inbuffer + 0), v0to3)));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(_mm_loadu_ps(outbuffer + 4), _mm_mul_ps(_mm_loadu_ps(inbuffer + 4), v4to7)));
+            inbuffer  += 8;
+            outbuffer += 8;
+        }
+    }
+
+    void FMOD_DSP_Connection_MixStereoTo7_1_SIMD(float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume01to31, float *volume4to7, float *volume41to71)
+    {
+        const __m128 v0to3   = _mm_loadu_ps(volume0to3);
+        const __m128 v01to31 = _mm_loadu_ps(volume01to31);
+        const __m128 v4to7   = _mm_loadu_ps(volume4to7);
+        const __m128 v41to71 = _mm_loadu_ps(volume41to71);
+
+        while (length--)
+        {
+            __m128 l = _mm_set1_ps(inbuffer[0]);
+            __m128 r = _mm_set1_ps(inbuffer[1]);
+            _mm_storeu_ps(outbuffer + 0, _mm_add_ps(_mm_loadu_ps(outbuffer + 0), _mm_add_ps(_mm_mul_ps(l, v0to3), _mm_mul_ps(r, v01to31))));
+            _mm_storeu_ps(outbuffer + 4, _mm_add_ps(_mm_loadu_ps(outbuffer + 4), _mm_add_ps(_mm_mul_ps(l, v4to7), _mm_mul_ps(r, v41to71))));
+            inbuffer  += 2;
+            outbuffer += 8;
+        }
+    }
+}
+#else
 extern "C"
 {
     void FMOD_DSP_Connection_MixMonoToStereo_SIMD  (float *inbuffer, float *outbuffer, unsigned int length, float lvolume, float rvolume);
@@ -25,6 +186,7 @@ extern "C"
     void FMOD_DSP_Connection_Mix7_1To7_1_SIMD      (float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume4to7);
     void FMOD_DSP_Connection_MixStereoTo7_1_SIMD   (float *inbuffer, float *outbuffer, unsigned int length, float *volume0to3, float *volume01to31, float *volume4to7, float *volume41to71);
 }
+#endif
 #endif
 
 
@@ -380,7 +542,7 @@ FMOD_RESULT DSPConnectionI::mix(float * FMOD_RESTRICT outbuffer, float * FMOD_RE
                 /*
                     First 16byte align destination for simd.
                 */
-                while ((unsigned int)outbuffer & 0xF && length)
+                while ((FMOD_UINT_NATIVE)outbuffer & 0xF && length)
                 {
                     outbuffer[0] += (inbuffer[0] * l00);
                     outbuffer[1] += (inbuffer[0] * l10);
@@ -433,7 +595,7 @@ FMOD_RESULT DSPConnectionI::mix(float * FMOD_RESTRICT outbuffer, float * FMOD_RE
                     /*
                         First 16byte align destination for simd.
                     */
-                    while ((unsigned int)outbuffer & 0xF && length)
+                    while ((FMOD_UINT_NATIVE)outbuffer & 0xF && length)
                     {
                         outbuffer[0] += (inbuffer[0] * l00);
                         outbuffer[1] += (inbuffer[1] * l11);
@@ -535,7 +697,7 @@ FMOD_RESULT DSPConnectionI::mix(float * FMOD_RESTRICT outbuffer, float * FMOD_RE
                 /*
                     First 16byte align destination for simd.
                 */
-                while ((unsigned int)outbuffer & 0xF && length)
+                while ((FMOD_UINT_NATIVE)outbuffer & 0xF && length)
                 {
                     outbuffer[0]  += (inbuffer[0] * l00);
                     outbuffer[1]  += (inbuffer[0] * l10);
@@ -765,7 +927,7 @@ FMOD_RESULT DSPConnectionI::mix(float * FMOD_RESTRICT outbuffer, float * FMOD_RE
                     /*
                         First 16byte align destination for simd.
                     */
-                    while ((unsigned int)outbuffer & 0xF && length)
+                    while ((FMOD_UINT_NATIVE)outbuffer & 0xF && length)
                     {
                         outbuffer[0]  += (inbuffer[0] * l[0]);
                         outbuffer[1]  += (inbuffer[1] * l[1]);

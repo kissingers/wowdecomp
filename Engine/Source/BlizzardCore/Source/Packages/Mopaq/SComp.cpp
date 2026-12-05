@@ -93,11 +93,15 @@ int32_t System_SComp::RLEZeroDecompress(void* dest, uint32_t* destSize, const vo
 // OFFSET: 0x00431300
 voidpf System_SComp::ZlibAlloc(voidpf opaque, uInt items, uInt size) {
     ZlibAllocBuffer* buffer = static_cast<ZlibAllocBuffer*>(opaque);
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t bytes = (items * size + 15u) & ~15u;
+#else
     uint32_t bytes = items * size;
 
     if (bytes & 3) {
         bytes += 4 - (bytes & 3);
     }
+#endif
 
     uint8_t* result = buffer->m_next;
 
@@ -221,11 +225,15 @@ int32_t System_SComp::ZlibDecompress(void* dest, uint32_t* destSize, const void*
 // OFFSET: 0x00453BF0
 void* System_SComp::alloc_wrap(uint32_t size) {
     ZlibAllocBuffer* buffer = &static_cast<ZlibAllocBuffer&>(s_zlibAllocBuffer);
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t bytes = (size + 15u) & ~15u;
+#else
     uint32_t bytes = size;
 
     if (size & 3) {
         bytes = size - (size & 3) + 4;
     }
+#endif
 
     uint8_t* result = buffer->m_next;
 

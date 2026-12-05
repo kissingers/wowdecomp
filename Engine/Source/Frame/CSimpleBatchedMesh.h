@@ -14,6 +14,22 @@ class CTexture;
 
 class CSimpleBatchedMesh {
     public:
+#if defined(WOWDECOMP_ARCH_64)
+    CTexture* m_texture;
+    CGxTex* m_textureID;
+    CGxShader* m_shader;
+    const C3Vector* m_position;
+    const C2Vector* m_texCoord;
+    const CImVector* m_color;
+    const uint16_t* m_indices;
+    EGxBlend m_alphaMode;
+    uint32_t m_posCount;
+    uint32_t m_colorCount;
+    uint32_t m_idxCount;
+    int32_t m_onAtlas;
+    float m_atlasScale;
+    C2Vector m_atlasOffset;
+#else
     /* 0000 */ CTexture* m_texture;
     /* 0004 */ CGxTex* m_textureID;
     /* 0008 */ EGxBlend m_alphaMode;
@@ -28,6 +44,7 @@ class CSimpleBatchedMesh {
     /* 002C */ int32_t m_onAtlas;
     /* 0030 */ float m_atlasScale;
     /* 0034 */ C2Vector m_atlasOffset;
+#endif
 };
 
 #endif

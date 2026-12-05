@@ -1,9 +1,23 @@
 #include <cstdint>
+#include <cstring>
 #include "Engine/Source/Base/Sort.h"
 
 // INLINED
 static void swap(char* a, char* b, uint32_t width) {
     if (a != b) {
+#if defined(WOWDECOMP_ARCH_64)
+        while (width >= 8) {
+            uint64_t tmpA;
+            uint64_t tmpB;
+            memcpy(&tmpA, a, 8);
+            memcpy(&tmpB, b, 8);
+            memcpy(a, &tmpB, 8);
+            memcpy(b, &tmpA, 8);
+            a += 8;
+            b += 8;
+            width -= 8;
+        }
+#endif
         while (width--) {
             char tmp = *a;
             *a++ = *b;

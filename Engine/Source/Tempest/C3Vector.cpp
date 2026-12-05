@@ -4,6 +4,7 @@
 #include "Engine/Source/Tempest/C4Vector.h"
 #include "Engine/Source/Tempest/CImVector.h"
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: 237e1aa1 auto
 // OFFSET: 0x00407990
 C3Vector operator+(const C3Vector& l, const C3Vector& r) {
@@ -137,6 +138,7 @@ C3Vector C3Vector::Max(const C3Vector& a, const C3Vector& b) {
     result.z = z;
     return result;
 }
+#endif
 
 // VERIFY: 0c1cd6c4 manual
 // OFFSET: 0x00982950
@@ -157,9 +159,9 @@ C3Vector::C3Vector(const CImVector& color) {
 // VERIFY: 6cb56de3 manual
 // OFFSET: 0x009829B0
 C3Vector::EAxis C3Vector::MajorAxis() const {
-    float y = fabs(this->y);
-    float x = fabs(this->x);
-    float z = fabs(this->z);
+    float y = fabsf(this->y);
+    float x = fabsf(this->x);
+    float z = fabsf(this->z);
 
     if (x <= y) {
         if (y > z) {
@@ -175,9 +177,9 @@ C3Vector::EAxis C3Vector::MajorAxis() const {
 // VERIFY: 8564aa4a manual
 // OFFSET: 0x009829F0
 C3Vector::EAxis C3Vector::MinorAxis() const {
-    float y = fabs(this->y);
-    float x = fabs(this->x);
-    float z = fabs(this->z);
+    float y = fabsf(this->y);
+    float x = fabsf(this->x);
+    float z = fabsf(this->z);
 
     if (x >= y) {
         if (y <= z) {
@@ -194,10 +196,12 @@ C3Vector::EAxis C3Vector::MinorAxis() const {
     return C3AXIS_X;
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // INLINED
 float C3Vector::SquaredMag() const {
     return this->y * this->y + this->x * this->x + this->z * this->z;
 }
+#endif
 
 // VERIFY: e6f533b8 auto
 // OFFSET: 0x004C3650
@@ -209,6 +213,7 @@ C3Vector operator%(const C3Vector& l, const C2Vector& r) {
     return result;
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: cba1ea5b auto
 // OFFSET: 0x005FECF0
 float C3Vector::Distance(const C3Vector& a, const C3Vector& b) {
@@ -227,6 +232,7 @@ C3Vector operator*(const C3Vector& l, float r) {
     result.z = r * l.z;
     return result;
 }
+#endif
 
 // VERIFY: ac16577f auto
 // OFFSET: 0x007E2CE0
@@ -240,6 +246,7 @@ void C3Vector::Maximize(const C3Vector& v) {
     *this = C3Vector::Max(*this, v);
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: a2bee705 auto
 // OFFSET: 0x00568680
 C3Vector& C3Vector::operator-=(const C3Vector& v) {
@@ -248,19 +255,20 @@ C3Vector& C3Vector::operator-=(const C3Vector& v) {
     this->z = this->z - v.z;
     return *this;
 }
+#endif
 
 // VERIFY: ae255bb1 auto
 // OFFSET: 0x00978B70
 void C3Vector::FlushDenormals() {
-    if (0.0f != this->x && fabs(this->x) < 0.0000000099999999f) {
+    if (0.0f != this->x && fabsf(this->x) < 0.0000000099999999f) {
         this->x = 0.0f;
     }
 
-    if (0.0f != this->y && fabs(this->y) < 0.0000000099999999f) {
+    if (0.0f != this->y && fabsf(this->y) < 0.0000000099999999f) {
         this->y = 0.0f;
     }
 
-    if (0.0f != this->z && fabs(this->z) < 0.0000000099999999f) {
+    if (0.0f != this->z && fabsf(this->z) < 0.0000000099999999f) {
         this->z = 0.0f;
     }
 }

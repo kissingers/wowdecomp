@@ -1,6 +1,9 @@
 #include "NetClient.h"
 #include <cstdlib>
 #include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include <new>
 #include "Engine/Source/Base/Prop.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Util/SHA1.h"
@@ -43,6 +46,28 @@ static bool __stdcall ComputeProofOfWork(const SHA1_CONTEXT* context, uint32_t d
         SHA1_Final(digest, &attempt);
 
         uint8_t bits = 0;
+#if defined(WOWDECOMP_ARCH_64)
+        uint64_t lo, hi;
+        memcpy(&lo, digest, 8);
+        memcpy(&hi, digest + 8, 8);
+        unsigned long tz = 0;
+        if (lo) {
+            _BitScanForward64(&tz, lo);
+            bits = static_cast<uint8_t>(tz);
+        } else if (hi) {
+            _BitScanForward64(&tz, hi);
+            bits = static_cast<uint8_t>(64 + tz);
+        } else {
+            uint32_t tail = 0;
+            memcpy(&tail, digest + 16, 4);
+            if (tail) {
+                _BitScanForward(&tz, tail);
+                bits = static_cast<uint8_t>(128 + tz);
+            } else {
+                bits = 160;
+            }
+        }
+#else
         int32_t i = 0;
 
         while (!digest[i]) {
@@ -59,6 +84,7 @@ static bool __stdcall ComputeProofOfWork(const SHA1_CONTEXT* context, uint32_t d
                 bits++;
             }
         }
+#endif
 
         if (bits >= difficulty) {
             break;
@@ -738,6 +764,27 @@ void NETEVENTQUEUE::Clear() {
 // VERIFY: 796de75c manual
 // OFFSET: 0x00633650
 void NETEVENTQUEUE::AddEvent(EVENTID eventId, void* connection, NetClient* client, const void* data, uint32_t size) {
+#if defined(WOWDECOMP_ARCH_64)
+    NETEVENTQUEUENODE* node = new (SMemAlloc(sizeof(NETEVENTQUEUENODE) + size, typeid(NETEVENTQUEUENODE).raw_name(), SLOG_OBJECT, 8 | SMEM_FLAG_ZEROMEMORY)) NETEVENTQUEUENODE;
+    node->m_eventId = eventId;
+
+    if (size) {
+        void* payload = node + 1;
+        memcpy(payload, data, size);
+        node->m_data = payload;
+        node->m_dataSize = size;
+    } else {
+        node->m_data = nullptr;
+        node->m_dataSize = 0;
+    }
+
+    node->m_timeReceived = OsGetAsyncTimeMs();
+
+    this->m_critSect.Enter();
+    this->m_eventQueue.LinkToTail(node);
+    client->m_refCount.Increment();
+    this->m_critSect.Leave();
+#else
     this->m_critSect.Enter();
 
     NETEVENTQUEUENODE* node = this->m_eventQueue.NewNode(2, 0, 8);
@@ -756,6 +803,7 @@ void NETEVENTQUEUE::AddEvent(EVENTID eventId, void* connection, NetClient* clien
     client->m_refCount.Increment();
 
     this->m_critSect.Leave();
+#endif
 }
 
 // VERIFY: 4d2c7b3d manual

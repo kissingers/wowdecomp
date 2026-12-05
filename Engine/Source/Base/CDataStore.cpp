@@ -23,6 +23,7 @@ CDataStore::CDataStore(uint8_t* data, uint32_t size) {
     this->m_read = 0;
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: 750f93c6 manual
 // OFFSET: 0x00401070
 int32_t CDataStore::FetchWrite(uint32_t pos, uint32_t bytes, const char* fileName, int32_t lineNumber) {
@@ -32,6 +33,7 @@ int32_t CDataStore::FetchWrite(uint32_t pos, uint32_t bytes, const char* fileNam
 
     return this->InternalFetchWrite(pos, bytes, this->m_data, this->m_base, this->m_alloc, fileName, lineNumber) ? 1 : 0;
 }
+#endif
 
 // VERIFY: 4e4a9229 auto
 // OFFSET: 0x004010D0
@@ -121,7 +123,13 @@ void CDataStore::InternalDestroy(uint8_t*& data, uint32_t& base, uint32_t& alloc
 // VERIFY: 6fabe025 manual
 // OFFSET: 0x0047AEA0
 int32_t CDataStore::InternalFetchWrite(uint32_t pos, uint32_t bytes, uint8_t*& data, uint32_t& base, uint32_t& alloc, const char* fileName, int32_t lineNumber) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t needed = pos + bytes;
+    uint32_t doubled = alloc ? alloc * 2 : 256u;
+    alloc = ((needed > doubled ? needed : doubled) + 255u) & ~255u;
+#else
     alloc = (pos + bytes + 255) & ~255;
+#endif
 
     if (!fileName) {
         fileName = __FILE__;
@@ -133,6 +141,7 @@ int32_t CDataStore::InternalFetchWrite(uint32_t pos, uint32_t bytes, uint8_t*& d
     return 1;
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: 54ecbc33 manual
 // OFFSET: 0x0047AEF0
 CDataStore& CDataStore::Set(uint32_t pos, uint8_t val) {
@@ -209,6 +218,7 @@ CDataStore& CDataStore::Put(float val) {
 
     return *this;
 }
+#endif
 
 // VERIFY: 16d8b8ae manual
 // OFFSET: 0x0047B1C0
@@ -251,6 +261,7 @@ CDataStore& CDataStore::PutData(const void* data, uint32_t bytes) {
     return this->PutArray(static_cast<const uint8_t*>(data), bytes);
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: cef12e51 manual
 // OFFSET: 0x0047B290
 int32_t CDataStore::FetchRead(uint32_t pos, uint32_t bytes) {
@@ -270,6 +281,7 @@ int32_t CDataStore::FetchRead(uint32_t pos, uint32_t bytes) {
     this->m_read = this->m_size + 1;
     return 0;
 }
+#endif
 
 // VERIFY: 05c2b42b manual
 // OFFSET: 0x0047B300
@@ -283,6 +295,7 @@ CDataStore& CDataStore::PutString(const char* string) {
     return *this;
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: c61d4ce4 manual
 // OFFSET: 0x0047B340
 CDataStore& CDataStore::Get(uint8_t& val) {
@@ -337,6 +350,7 @@ CDataStore& CDataStore::Get(float& val) {
 
     return *this;
 }
+#endif
 
 // VERIFY: e39fa63b manual
 // OFFSET: 0x0047B480
@@ -361,6 +375,18 @@ CDataStore& CDataStore::GetString(char* string, uint32_t maxChars) {
                 uint32_t end = this->m_base + this->m_alloc < this->m_size ? this->m_base + this->m_alloc : this->m_size;
                 uint32_t chars = end - this->m_read < maxChars - copied ? end - this->m_read : maxChars - copied;
                 uint8_t* src = &this->m_data[this->m_read - this->m_base];
+#if defined(WOWDECOMP_ARCH_64)
+                const void* nul = memchr(src, 0, chars);
+                if (nul) {
+                    uint32_t copyLen = static_cast<uint32_t>(static_cast<const uint8_t*>(nul) - src) + 1u;
+                    memcpy(string + copied, src, copyLen);
+                    this->m_read += copyLen;
+                    break;
+                }
+                memcpy(string + copied, src, chars);
+                copied += chars;
+                this->m_read += chars;
+#else
                 uint32_t read = 0;
 
                 for (; chars; chars--) {
@@ -378,6 +404,7 @@ CDataStore& CDataStore::GetString(char* string, uint32_t maxChars) {
                 if (chars) {
                     break;
                 }
+#endif
 
                 if (copied >= maxChars) {
                     this->m_read = this->m_size + 1;
@@ -536,6 +563,7 @@ uint8_t CDataStore::GetByte() {
     return val;
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: 76f41d37 auto
 // OFFSET: 0x0050F420
 CDataStore& CDataStore::Get(int32_t& val) {
@@ -545,3 +573,4 @@ CDataStore& CDataStore::Get(int32_t& val) {
 
     return *this;
 }
+#endif

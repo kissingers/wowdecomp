@@ -467,6 +467,39 @@ M2HitRec* CM2Scene::IntersectHitTestTriangles(const uint16_t* indices, const uin
         const C3Vector& v2 = this->m_hitVerts[indices[2] - vertexStart];
         float det = (v2.y - v0.y) * (v1.x - v0.x) - (v2.x - v0.x) * (v1.y - v0.y);
 
+#ifdef WOWDECOMP_ARCH_64
+        if (det > -0.0000099999997f && det < 0.0000099999997f) {
+            continue;
+        }
+
+        float sign = det >= 0.0f ? 1.0f : -1.0f;
+        float ax = v1.x - start.x;
+        float ay = v1.y - start.y;
+        float bx = v2.x - start.x;
+        float by = v2.y - start.y;
+        float n0 = (by * ax - bx * ay) * sign;
+
+        if (n0 < 0.0f) {
+            continue;
+        }
+
+        float cy = v0.y - start.y;
+        float cx = v0.x - start.x;
+        float n1 = (bx * cy - by * cx) * sign;
+
+        if (n1 < 0.0f) {
+            continue;
+        }
+
+        float n2 = (ay * cx - ax * cy) * sign;
+
+        if (n2 < 0.0f) {
+            continue;
+        }
+
+        float invAbs = 1.0f / (det * sign);
+        float z = (n1 * v1.z + n2 * v2.z + n0 * v0.z) * invAbs;
+#else
         if (fabsf(det) < 0.0000099999997f) {
             continue;
         }
@@ -497,6 +530,7 @@ M2HitRec* CM2Scene::IntersectHitTestTriangles(const uint16_t* indices, const uin
         }
 
         float z = w1 * v1.z + w2 * v2.z + v0.z * w0;
+#endif
 
         if (z >= 0.0f && ((pass && (!best || best->m_priority != rec->m_priority)) || z <= t)) {
             t = z;
@@ -725,7 +759,24 @@ void* CM2Scene::EndHitTest(const C3Vector& start, const C3Vector& end, float& t,
     this->AllocateSpaceForHitList();
 
     uint32_t count = this->SphereTestModels(start, dir, length, 1);
+#ifdef WOWDECOMP_ARCH_64
+    if (count > 1) {
+        const M2HitRec* recs = this->m_hitRecs;
+        std::sort(this->m_hitOrder, this->m_hitOrder + count, [recs](uint32_t a, uint32_t b) {
+            const M2HitRec& recA = recs[a];
+            const M2HitRec& recB = recs[b];
+            if (recA.m_tNear != recB.m_tNear) {
+                return recA.m_tNear < recB.m_tNear;
+            }
+            if (recA.m_tFar != recB.m_tFar) {
+                return recA.m_tFar < recB.m_tFar;
+            }
+            return b > a;
+        });
+    }
+#else
     M2HeapSort(&CM2Scene::SortHitNear, this->m_hitOrder, count, this->m_hitRecs);
+#endif
 
     M2HitRec* best = nullptr;
     float d = start.z * dir.z + start.y * dir.y + start.x * dir.x;
@@ -802,7 +853,24 @@ void* CM2Scene::EndHitTestCollisionWorld(const C3Vector& start, const C3Vector& 
     float viewLength = sqrtf(this->m_view.a2 * this->m_view.a2 + this->m_view.a1 * this->m_view.a1 + this->m_view.a0 * this->m_view.a0) * length;
 
     uint32_t count = this->SphereTestModels(viewStart, viewDir, viewLength, 0);
+#ifdef WOWDECOMP_ARCH_64
+    if (count > 1) {
+        const M2HitRec* recs = this->m_hitRecs;
+        std::sort(this->m_hitOrder, this->m_hitOrder + count, [recs](uint32_t a, uint32_t b) {
+            const M2HitRec& recA = recs[a];
+            const M2HitRec& recB = recs[b];
+            if (recA.m_tNear != recB.m_tNear) {
+                return recA.m_tNear < recB.m_tNear;
+            }
+            if (recA.m_tFar != recB.m_tFar) {
+                return recA.m_tFar < recB.m_tFar;
+            }
+            return b > a;
+        });
+    }
+#else
     M2HeapSort(&CM2Scene::SortHitNear, this->m_hitOrder, count, this->m_hitRecs);
+#endif
 
     float tMax = length;
 
@@ -1656,7 +1724,15 @@ void CM2Scene::SortAdditiveParticleElements(uint32_t pass) {
         element->m_sortKey = group;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    if (list.m_count > 1) {
+        std::sort(list.m_data, list.m_data + list.m_count, [this](uint32_t a, uint32_t b) {
+            return CM2Scene::SortAdditiveParticles(a, b, this) < 0;
+        });
+    }
+#else
     M2HeapSort(&CM2Scene::SortAdditiveParticles, list.m_data, list.m_count, this);
+#endif
 }
 
 // VERIFY: 3e6be15c manual

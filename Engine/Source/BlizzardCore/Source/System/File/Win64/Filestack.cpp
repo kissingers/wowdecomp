@@ -23,10 +23,10 @@
 #undef RemoveDirectory
 
 // STATIC: 0x00AB912C
-System_File::IOFunc System_File::read_func = System_File::read_first;
+System_File::IOFunc System_File::read_func = System_File::read_overlapped;
 
 // STATIC: 0x00AB91B4
-System_File::IOFunc System_File::write_func = System_File::write_first;
+System_File::IOFunc System_File::write_func = System_File::write_overlapped;
 
 // STATIC: 0x00B38A5C
 bool System_File::s_read_init;
@@ -191,38 +191,27 @@ void System_File::GetFileInfoByFile(Blizzard::File::StreamRecord* file) {
     }
 
     file->m_infoValid = false;
-    DWORD sizeHigh;
-    DWORD sizeLow = GetFileSize(file->m_fileHandle, &sizeHigh);
+    BY_HANDLE_FILE_INFORMATION info;
 
-    if (sizeLow == INVALID_FILE_SIZE && GetLastError()) {
+    if (!GetFileInformationByHandle(file->m_fileHandle, &info)) {
         return;
     }
 
     if (!file->m_streaming || !file->m_streaming->m_entry) {
-        file->m_info.m_size = (static_cast<int64_t>(sizeHigh) << 32) | sizeLow;
+        file->m_info.m_size = (static_cast<int64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     }
 
-    WIN32_FILE_ATTRIBUTE_DATA data;
-    BOOL found;
+    file->m_info.m_createTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(info.ftCreationTime.dwHighDateTime) << 32) | info.ftCreationTime.dwLowDateTime);
+    file->m_info.m_modTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime);
+    file->m_info.m_accessTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(info.ftLastAccessTime.dwHighDateTime) << 32) | info.ftLastAccessTime.dwLowDateTime);
+    int32_t attributes = FromNativeAttributes(info.dwFileAttributes);
+    file->m_info.m_attributes = attributes;
+    file->m_info.m_regularFile = (attributes & 0x20) != 0;
 
-    {
-        Blizzard::StringConversion_CodepageToUTF8::ToNative name(file->m_pathname);
-        found = GetFileAttributesExA(name.m_data, GetFileExInfoStandard, &data);
-    }
-
-    if (found) {
-        file->m_info.m_createTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(data.ftCreationTime.dwHighDateTime) << 32) | data.ftCreationTime.dwLowDateTime);
-        file->m_info.m_modTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime);
-        file->m_info.m_accessTime = Blizzard::Time::FromFileTime((static_cast<uint64_t>(data.ftLastAccessTime.dwHighDateTime) << 32) | data.ftLastAccessTime.dwLowDateTime);
-        int32_t attributes = FromNativeAttributes(data.dwFileAttributes);
-        file->m_info.m_attributes = attributes;
-        file->m_info.m_regularFile = (attributes & 0x20) != 0;
-
-        if (data.dwFileAttributes == INVALID_FILE_ATTRIBUTES) {
-            file->m_info.m_existence = 0;
-        } else {
-            file->m_info.m_existence = ((attributes & 0x40) != 0) + 1;
-        }
+    if (info.dwFileAttributes == INVALID_FILE_ATTRIBUTES) {
+        file->m_info.m_existence = 0;
+    } else {
+        file->m_info.m_existence = ((attributes & 0x40) != 0) + 1;
     }
 
     file->m_infoValid = true;

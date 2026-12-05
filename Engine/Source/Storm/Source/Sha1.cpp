@@ -1,4 +1,8 @@
 #include <cstdint>
+#include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include "Sha1.h"
 
 // STATIC: 0x00ADEDA8
@@ -40,23 +44,39 @@ inline void R4(uint32_t a, uint32_t& b, uint32_t c, uint32_t d, uint32_t& e, uin
 
 // INLINED: 0x0077A571->0x0077A603
 inline void Load(uint32_t& a, const uint8_t* const b) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t v;
+    memcpy(&v, b, 4);
+    a = _byteswap_ulong(v);
+#else
     a = (((((b[0] << 8) | b[1]) << 8) | b[2]) << 8) | b[3];
+#endif
 }
 
 // INLINED: 0x0077ABA9->0x0077ABF7
 inline void Save(uint64_t a, uint8_t* const b) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint64_t v = _byteswap_uint64(a);
+    memcpy(b, &v, 8);
+#else
     for (int32_t i = 7; i >= 0; --i) {
         b[i] = static_cast<uint8_t>(a);
         a >>= 8;
     }
+#endif
 }
 
 // INLINED: 0x0077AC31->0x0077AC47
 inline void Save(uint32_t a, uint8_t* const b) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t v = _byteswap_ulong(a);
+    memcpy(b, &v, 4);
+#else
     for (int32_t i = 3; i >= 0; --i) {
         b[i] = static_cast<uint8_t>(a);
         a >>= 8;
     }
+#endif
 }
 }
 
@@ -142,9 +162,7 @@ void Sha1::Append(const void* _data, uint32_t size) {
         data -= index;
 
         if (size >= 64) {
-            for (; index < 64; ++index) {
-                this->m_data[index] = data[index];
-            }
+            memcpy(this->m_data + index, data + index, 64 - index);
 
             Sha1::Pump(this->m_hash, this->m_data);
             data += 64;
@@ -158,8 +176,8 @@ void Sha1::Append(const void* _data, uint32_t size) {
         data += 64;
     }
 
-    for (; index < size; ++index) {
-        this->m_data[index] = data[index];
+    if (index < size) {
+        memcpy(this->m_data + index, data + index, size - index);
     }
 }
 

@@ -20,6 +20,10 @@ class CObjectHeapList {
     /* 0078 */ uint64_t m_numAllocs;
     /* 0080 */ uint32_t m_uint80;
     /* 0084 */ uint8_t m_freeEmptyHeaps;
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t m_blockShift;
+    uint32_t m_blockMask;
+#endif
 
     CObjectHeapList();
     uint32_t BlocksAllocated();

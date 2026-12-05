@@ -59,6 +59,12 @@ int32_t s_errorHandlerFunc = -1;
 // STATIC: 0x00AF5774
 static int32_t s_recursiveTableHash = -1;
 
+#if defined(WOWDECOMP_ARCH_64)
+static int32_t s_thisKeyRef = -1;
+static int32_t s_eventKeyRef = -1;
+static int32_t s_argKeyRefs[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+#endif
+
 // STATIC: 0x00AF577C
 static const char* s_savedVariablesTaint = "SavedVariables";
 
@@ -1145,6 +1151,19 @@ int32_t FrameScript_Initialize(int32_t profile) {
     lua_newtable(s_context);
     s_recursiveTableHash = luaL_ref(s_context, LUA_REGISTRYINDEX);
 
+#if defined(WOWDECOMP_ARCH_64)
+    lua_pushliteral(s_context, "this");
+    s_thisKeyRef = luaL_ref(s_context, LUA_REGISTRYINDEX);
+    lua_pushliteral(s_context, "event");
+    s_eventKeyRef = luaL_ref(s_context, LUA_REGISTRYINDEX);
+    for (int32_t i = 0; i < 16; i++) {
+        char argBuf[8];
+        SStrPrintf(argBuf, sizeof(argBuf), "arg%d", i + 1);
+        lua_pushstring(s_context, argBuf);
+        s_argKeyRefs[i] = luaL_ref(s_context, LUA_REGISTRYINDEX);
+    }
+#endif
+
     lua_gc(s_context, LUA_GCSETPAUSE, 110);
 
     luaopen_base(s_context);
@@ -1175,6 +1194,64 @@ const char* FrameScript_GetText(const char* token, int32_t count, FRAMESCRIPT_GE
     text = "";
 
     uint32_t plural = FrameScript_GetPluralIndex(count);
+#if defined(WOWDECOMP_ARCH_64)
+    const bool hasPlural = (plural >= 1 && plural <= 9);
+    const bool hasGender = (gender == GENDER_FEMALE);
+
+    if (!hasPlural && !hasGender) {
+        FrameScript_GetVariable(token, text);
+        return text;
+    }
+
+    char pluralSuffix[4];
+    pluralSuffix[0] = '\0';
+    size_t pluralLen = 0;
+    if (hasPlural) {
+        pluralSuffix[0] = '_';
+        pluralSuffix[1] = 'P';
+        pluralSuffix[2] = '0' + plural;
+        pluralSuffix[3] = '\0';
+        pluralLen = 3;
+    }
+
+    const char* genderSuffix = hasGender ? "_FEMALE" : "";
+    const size_t genderLen = hasGender ? 7 : 0;
+    const size_t tokenLen = SStrLen(token);
+    const size_t size = tokenLen + pluralLen + genderLen + 1;
+
+    char stackBuf[256];
+    char* name = (size <= sizeof(stackBuf)) ? stackBuf : static_cast<char*>(alloca(size));
+    memcpy(name, token, tokenLen);
+
+    if (hasPlural && hasGender) {
+        memcpy(name + tokenLen, pluralSuffix, pluralLen);
+        memcpy(name + tokenLen + pluralLen, genderSuffix, genderLen + 1);
+        if (FrameScript_GetVariable(name, text)) {
+            return text;
+        }
+        name[tokenLen + pluralLen] = '\0';
+        if (FrameScript_GetVariable(name, text)) {
+            return text;
+        }
+        memcpy(name + tokenLen, genderSuffix, genderLen + 1);
+        if (FrameScript_GetVariable(name, text)) {
+            return text;
+        }
+        FrameScript_GetVariable(token, text);
+        return text;
+    }
+
+    if (hasPlural) {
+        memcpy(name + tokenLen, pluralSuffix, pluralLen + 1);
+    } else {
+        memcpy(name + tokenLen, genderSuffix, genderLen + 1);
+    }
+    if (!FrameScript_GetVariable(name, text)) {
+        FrameScript_GetVariable(token, text);
+    }
+
+    return text;
+#else
     char pluralSuffix[4];
     memset(pluralSuffix, 0, sizeof(pluralSuffix));
 
@@ -1210,6 +1287,7 @@ const char* FrameScript_GetText(const char* token, int32_t count, FRAMESCRIPT_GE
     }
 
     return text;
+#endif
 }
 
 // VERIFY: cfc227f0 manual
@@ -1234,6 +1312,53 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
     int32_t savedExpected = lua_taintexpected;
     lua_taintexpected = 0;
 
+#if defined(WOWDECOMP_ARCH_64)
+    lua_checkstack(L, argCount + 4);
+
+    if (object) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_thisKeyRef);
+        lua_pushvalue(L, -1);
+        lua_rawget(L, LUA_GLOBALSINDEX);
+        lua_insert(L, -2);
+
+        if (!object->m_luaRegistered) {
+            object->RegisterScriptObject(nullptr);
+        }
+
+        lua_rawgeti(L, LUA_REGISTRYINDEX, object->m_luaObjectRef);
+        lua_settable(L, LUA_GLOBALSINDEX);
+    }
+
+    if (event) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_eventKeyRef);
+        lua_pushvalue(L, -1);
+        lua_rawget(L, LUA_GLOBALSINDEX);
+        lua_insert(L, -2);
+        lua_pushvalue(L, argBase);
+        lua_settable(L, LUA_GLOBALSINDEX);
+    }
+
+    int32_t argNum = 0;
+
+    for (int32_t i = event != nullptr; i < argCount; i++) {
+        argNum++;
+
+        if (argNum <= 16) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, s_argKeyRefs[argNum - 1]);
+            lua_pushvalue(L, -1);
+            lua_rawget(L, LUA_GLOBALSINDEX);
+            lua_insert(L, -2);
+            lua_pushvalue(L, i + argBase);
+            lua_settable(L, LUA_GLOBALSINDEX);
+        } else {
+            SStrPrintf(&s_argName[3], 3, "%d", argNum);
+            lua_pushstring(L, s_argName);
+            lua_rawget(L, LUA_GLOBALSINDEX);
+            lua_pushvalue(L, i + argBase);
+            lua_setglobal(L, s_argName);
+        }
+    }
+#else
     lua_checkstack(L, argCount + 2);
 
     if (object) {
@@ -1282,6 +1407,7 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
         lua_pushvalue(L, i + argBase);
         lua_setglobal(L, s_argName);
     }
+#endif
 
     lua_taintexpected = savedExpected;
 
@@ -1324,6 +1450,30 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
 
     lua_taintexpected = 0;
 
+#if defined(WOWDECOMP_ARCH_64)
+    for (int32_t i = argNum; i > 0; i--) {
+        if (i <= 16) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, s_argKeyRefs[i - 1]);
+            lua_insert(L, -2);
+            lua_settable(L, LUA_GLOBALSINDEX);
+        } else {
+            SStrPrintf(&s_argName[3], 3, "%d", i);
+            lua_setglobal(L, s_argName);
+        }
+    }
+
+    if (event) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_eventKeyRef);
+        lua_insert(L, -2);
+        lua_settable(L, LUA_GLOBALSINDEX);
+    }
+
+    if (object) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_thisKeyRef);
+        lua_insert(L, -2);
+        lua_settable(L, LUA_GLOBALSINDEX);
+    }
+#else
     for (int32_t i = argNum; i > 0; i--) {
         if (i >= 10) {
             SStrPrintf(&s_argName[3], 3, "%d", i);
@@ -1342,6 +1492,7 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
     if (object) {
         lua_setglobal(L, "this");
     }
+#endif
 
     lua_taintexpected = savedExpected;
     lua_pop(L, argCount);

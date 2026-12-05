@@ -603,8 +603,15 @@ bool IOMpqReadUnit::Read(void* buffer, int64_t offset, uint32_t count, uint32_t*
     uint32_t perJob = sectors / (workerCount + 1);
     uint32_t extra = sectors % (workerCount + 1);
     bool dispatched[7] = {};
+#if defined(WOWDECOMP_ARCH_64)
+    static thread_local uint8_t tl_mpqScratch[0x20000];
+    uint8_t* scratchBase = tl_mpqScratch;
+    uint8_t* scratchPtr = scratchBase;
+#else
     Blizzard::Memory::TempBuffer<uint8_t, 0x20000> scratch(0x20000);
+    uint8_t* scratchBase = scratch.m_buffer;
     uint8_t* scratchPtr = scratch.m_data;
+#endif
     uint32_t scratchSize = 0x20000;
     uint8_t* dest = static_cast<uint8_t*>(buffer);
     SectorJob jobs[8];
@@ -622,7 +629,7 @@ bool IOMpqReadUnit::Read(void* buffer, int64_t offset, uint32_t count, uint32_t*
 
         first = job->m_end;
         scratchSize = job->m_scratchLeft;
-        scratchPtr = scratch.m_buffer + 0x20000 - scratchSize;
+        scratchPtr = scratchBase + 0x20000 - scratchSize;
         dest = job->m_destCursor;
 
         if (job->m_success) {

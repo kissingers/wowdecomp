@@ -124,6 +124,23 @@ int32_t CBLPFile::Source(void* data) {
 // VERIFY: 3d010c6b manual
 // OFFSET: 0x006AE990
 void CBLPFile::DecompPalFastPath(uint8_t* out, const void* in, uint32_t count) {
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t* dst = reinterpret_cast<uint32_t*>(out);
+    const uint8_t* indices = static_cast<const uint8_t*>(in);
+    const uint8_t* alpha = indices + count;
+    const uint32_t* pal = reinterpret_cast<const uint32_t*>(this->m_header.m_extended.m_palette);
+
+    uint32_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        dst[i + 0] = (pal[indices[i + 0]] & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha[i + 0]) << 24);
+        dst[i + 1] = (pal[indices[i + 1]] & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha[i + 1]) << 24);
+        dst[i + 2] = (pal[indices[i + 2]] & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha[i + 2]) << 24);
+        dst[i + 3] = (pal[indices[i + 3]] & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha[i + 3]) << 24);
+    }
+    for (; i < count; i++) {
+        dst[i] = (pal[indices[i]] & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha[i]) << 24);
+    }
+#else
     BlpPalPixel* pixels = reinterpret_cast<BlpPalPixel*>(out);
     const uint8_t* indices = static_cast<const uint8_t*>(in);
 
@@ -133,11 +150,74 @@ void CBLPFile::DecompPalFastPath(uint8_t* out, const void* in, uint32_t count) {
         pixels++;
         indices++;
     }
+#endif
 }
 
 // VERIFY: 9923d899 manual
 // OFFSET: 0x006AE9E0
 void CBLPFile::DecompPalARGB8888(uint8_t* out, const void* in, uint32_t count) {
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t* dst = reinterpret_cast<uint32_t*>(out);
+    const uint8_t* indices = static_cast<const uint8_t*>(in);
+    const uint8_t* alpha = indices + count;
+    const uint32_t* pal = reinterpret_cast<const uint32_t*>(this->m_header.m_extended.m_palette);
+
+    switch (this->m_header.m_alphaSize) {
+        case ALPHA_1: {
+            uint32_t bytes = count >> 3;
+            uint32_t idx = 0;
+
+            for (uint32_t i = 0; i < bytes; i++) {
+                uint8_t bits = alpha[i];
+                dst[idx + 0] = (pal[indices[idx + 0]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 0) & 1]) << 24);
+                dst[idx + 1] = (pal[indices[idx + 1]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 1) & 1]) << 24);
+                dst[idx + 2] = (pal[indices[idx + 2]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 2) & 1]) << 24);
+                dst[idx + 3] = (pal[indices[idx + 3]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 3) & 1]) << 24);
+                dst[idx + 4] = (pal[indices[idx + 4]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 4) & 1]) << 24);
+                dst[idx + 5] = (pal[indices[idx + 5]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 5) & 1]) << 24);
+                dst[idx + 6] = (pal[indices[idx + 6]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 6) & 1]) << 24);
+                dst[idx + 7] = (pal[indices[idx + 7]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[(bits >> 7) & 1]) << 24);
+                idx += 8;
+            }
+
+            if (count & 7) {
+                uint8_t bits = alpha[bytes];
+                for (uint32_t bit = count & 7; bit; bit--) {
+                    dst[idx] = (pal[indices[idx]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_oneBitAlphaLookup[bits & 1]) << 24);
+                    bits >>= 1;
+                    idx++;
+                }
+            }
+            break;
+        }
+
+        case ALPHA_4: {
+            uint32_t idx = 0;
+            for (uint32_t i = count >> 1; i; i--) {
+                uint8_t ab = *alpha++;
+                dst[idx + 0] = (pal[indices[idx + 0]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_eightBitAlphaLookup[ab & 0xF]) << 24);
+                dst[idx + 1] = (pal[indices[idx + 1]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_eightBitAlphaLookup[ab >> 4]) << 24);
+                idx += 2;
+            }
+            if (count & 1) {
+                dst[idx] = (pal[indices[idx]] & 0x00FFFFFFu) | (static_cast<uint32_t>(CBLPFile::s_eightBitAlphaLookup[*alpha & 0xF]) << 24);
+            }
+            break;
+        }
+
+        case ALPHA_8: {
+            this->DecompPalFastPath(out, in, count);
+            break;
+        }
+
+        default: {
+            for (uint32_t i = 0; i < count; i++) {
+                dst[i] = (pal[indices[i]] & 0x00FFFFFFu) | 0xFF000000u;
+            }
+            break;
+        }
+    }
+#else
     BlpPalPixel* pixels = reinterpret_cast<BlpPalPixel*>(out);
     const uint8_t* indices = static_cast<const uint8_t*>(in);
 
@@ -200,6 +280,7 @@ void CBLPFile::DecompPalARGB8888(uint8_t* out, const void* in, uint32_t count) {
             break;
         }
     }
+#endif
 }
 
 // VERIFY: 3802cef8 manual

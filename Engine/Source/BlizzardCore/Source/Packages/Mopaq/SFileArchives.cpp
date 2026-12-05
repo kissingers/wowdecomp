@@ -49,6 +49,21 @@ uint32_t Blizzard::Mopaq::SFileGetLastError() {
 void System_SFile::BitPacked::ReadBits(uint32_t start, uint32_t bits, uint8_t* out, uint32_t outSize) const {
     uint32_t byte = start >> 3;
     uint8_t shift = start & 7;
+
+#if defined(WOWDECOMP_ARCH_64)
+    if (bits <= 56) {
+        if (!bits) {
+            return;
+        }
+        uint64_t val;
+        memcpy(&val, this->m_data + byte, 8);
+        val >>= shift;
+        val &= (1ULL << bits) - 1ULL;
+        memcpy(out, &val, (bits + 7) >> 3);
+        return;
+    }
+#endif
+
     uint32_t next = byte + 1;
     uint32_t full = 0;
 
@@ -248,7 +263,9 @@ uint32_t System_SFile::HashEntryTable::GetEntry(const uint64_t& hash, BlockEntry
             }
         }
 
-        slot = (slot + 1) % this->m_slotCount;
+        if (++slot == this->m_slotCount) {
+            slot = 0;
+        }
     } while (slot != start);
 
     return -1;
@@ -257,8 +274,15 @@ uint32_t System_SFile::HashEntryTable::GetEntry(const uint64_t& hash, BlockEntry
 // VERIFY: dab71bcf manual
 // OFFSET: 0x00431520
 System_SFile::BitPacked::BitPacked(uint32_t bitCount, uint8_t fill) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t bytes = (bitCount + 7) / 8;
+    this->m_data = static_cast<uint8_t*>(Blizzard::Memory::Allocate(bytes + 8));
+    memset(this->m_data, fill, bytes);
+    memset(this->m_data + bytes, 0, 8);
+#else
     this->m_data = static_cast<uint8_t*>(Blizzard::Memory::Allocate((bitCount + 7) / 8));
     memset(this->m_data, fill, (bitCount + 7) / 8);
+#endif
     this->m_bitCount = bitCount;
 }
 

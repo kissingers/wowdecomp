@@ -1184,6 +1184,10 @@ void ClientDBInitialize() {
     if (cvar) {
         switch (cvar->m_intValue) {
             case -1:
+#if defined(WOWDECOMP_ARCH_64)
+                g_clientDbPerformCompress = 0;
+                break;
+#endif
             case 1:
                 g_clientDbPerformCompress = 1;
                 break;

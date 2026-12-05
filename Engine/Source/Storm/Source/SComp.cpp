@@ -1,6 +1,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include "SComp.h"
 #include "Engine/Source/Storm/H/SCritSect.h"
 #include "Engine/Source/Storm/H/stpl.h"
@@ -13,7 +16,11 @@ namespace {
 class CBitInput {
     public:
     /* 0000 */ const uint32_t* m_currsource;
+#if defined(WOWDECOMP_ARCH_64)
+    uint64_t m_rack;
+#else
     /* 0004 */ uint32_t m_rack;
+#endif
     /* 0008 */ uint32_t m_rackbits;
 
     CBitInput(const void* source);
@@ -338,7 +345,7 @@ CBitInput::CBitInput(const void* source) {
 
 // INLINED
 uint32_t CBitInput::InputBit() {
-    uint32_t result = this->m_rack & 1;
+    uint32_t result = static_cast<uint32_t>(this->m_rack) & 1;
     this->m_rack >>= 1;
 
     if (!--this->m_rackbits) {
@@ -359,6 +366,14 @@ uint32_t CBitInput::InputBits(uint32_t count, uint32_t mask) {
 
 // INLINED
 uint32_t CBitInput::PeekBits(uint32_t count, uint32_t mask) {
+#if defined(WOWDECOMP_ARCH_64)
+    if (this->m_rackbits <= count) {
+        this->m_rack |= static_cast<uint64_t>(*this->m_currsource++) << this->m_rackbits;
+        this->m_rackbits += 32;
+    }
+
+    return mask & static_cast<uint32_t>(this->m_rack);
+#else
     if (this->m_rackbits <= count) {
         this->m_rack |= *reinterpret_cast<const uint16_t*>(this->m_currsource) << this->m_rackbits;
         this->m_rackbits += 16;
@@ -366,6 +381,7 @@ uint32_t CBitInput::PeekBits(uint32_t count, uint32_t mask) {
     }
 
     return mask & this->m_rack;
+#endif
 }
 
 // INLINED
@@ -737,11 +753,15 @@ void CHuffmanEncoder::EncodeSymbol(CBitOutput* output, int32_t symbol) {
 // OFFSET: 0x00777FC0
 static voidpf ZlibAlloc(voidpf opaque, uInt items, uInt size) {
     ZLIBBUFFER* buffer = static_cast<ZLIBBUFFER*>(opaque);
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t bytes = (items * size + 15u) & ~15u;
+#else
     uint32_t bytes = items * size;
 
     if (bytes & 3) {
         bytes += 4 - (bytes & 3);
     }
+#endif
 
     char* result = buffer->curr;
 
@@ -767,7 +787,11 @@ static void ZlibFree(voidpf opaque, voidpf address) {
 // VERIFY: e5907848 auto
 // OFFSET: 0x00778040
 int32_t STORMAPI zlib_compress(uint8_t* dest, uint32_t* destLen, const uint8_t* source, uint32_t sourceLen, int32_t level) {
+#if defined(WOWDECOMP_ARCH_64)
+    alignas(16) char storage[300000];
+#else
     char storage[300000];
+#endif
     ZLIBBUFFER buffer;
     buffer.curr = storage;
     buffer.size = sizeof(storage);
@@ -825,7 +849,11 @@ void ZlibCompress(void* dest, uint32_t* destsize, const void* source, uint32_t s
 // VERIFY: 0fa76d03 auto
 // OFFSET: 0x00778180
 int32_t STORMAPI zlib_uncompress(uint8_t* dest, uint32_t* destLen, const uint8_t* source, uint32_t sourceLen) {
+#if defined(WOWDECOMP_ARCH_64)
+    alignas(16) char storage[47000];
+#else
     char storage[47000];
+#endif
     ZLIBBUFFER buffer;
     buffer.curr = storage;
     buffer.size = sizeof(storage);
@@ -884,10 +912,14 @@ void RLEZeroCompress(void* dest, uint32_t* destsize, const void* source, uint32_
         return;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    *reinterpret_cast<uint32_t*>(basedest) = _byteswap_ulong(sourcesize);
+#else
     basedest[0] = static_cast<uint8_t>(sourcesize >> 24);
     basedest[1] = static_cast<uint8_t>(sourcesize >> 16);
     basedest[2] = static_cast<uint8_t>(sourcesize >> 8);
     basedest[3] = static_cast<uint8_t>(sourcesize);
+#endif
 
     uint8_t* currdest = basedest + 4;
 

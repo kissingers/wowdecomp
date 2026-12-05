@@ -2,6 +2,8 @@
 #define ENGINE_SOURCE_BLIZZARDCORE_SOURCE_SYSTEM_MEMORY_TEMPBUFFER_H
 
 #include <cstdint>
+#include <cstring>
+#include <type_traits>
 
 namespace Blizzard {
 namespace Memory {
@@ -47,8 +49,14 @@ void Blizzard::Memory::TempBuffer<T, N>::Resize(uint32_t count) {
             T* data = new T[count];
             uint32_t copy = this->m_count >= count ? count : this->m_count;
 
-            for (uint32_t i = 0; i < copy; i++) {
-                data[i] = this->m_data[i];
+            if constexpr (std::is_trivially_copyable_v<T>) {
+                if (copy) {
+                    memcpy(data, this->m_data, sizeof(T) * copy);
+                }
+            } else {
+                for (uint32_t i = 0; i < copy; i++) {
+                    data[i] = this->m_data[i];
+                }
             }
 
             if (this->m_data != this->m_buffer) {
@@ -60,8 +68,14 @@ void Blizzard::Memory::TempBuffer<T, N>::Resize(uint32_t count) {
     } else if (this->m_data != this->m_buffer) {
         uint32_t copy = this->m_count >= count ? count : this->m_count;
 
-        for (uint32_t i = 0; i < copy; i++) {
-            this->m_buffer[i] = this->m_data[i];
+        if constexpr (std::is_trivially_copyable_v<T>) {
+            if (copy) {
+                memcpy(this->m_buffer, this->m_data, sizeof(T) * copy);
+            }
+        } else {
+            for (uint32_t i = 0; i < copy; i++) {
+                this->m_buffer[i] = this->m_data[i];
+            }
         }
 
         delete[] this->m_data;

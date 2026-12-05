@@ -121,10 +121,19 @@ void PlayerNameUpdateDrawCallback(PLAYERNAMEDESC* desc) {
     }
 
     CGObject_C* object = ClntObjMgrObjectPtr(desc->m_guid, TYPE_OBJECT, __FILE__, __LINE__);
+#if defined(WOWDECOMP_ARCH_64)
+    PlayerNameUpdateDrawCallback(desc, object);
+}
 
+void PlayerNameUpdateDrawCallback(PLAYERNAMEDESC* desc, CGObject_C* object) {
+    if (!desc || !object) {
+        return;
+    }
+#else
     if (!object) {
         return;
     }
+#endif
 
     CM2Model* model = object->m_worldModel;
 
@@ -331,10 +340,19 @@ void PLAYERNAMEDESC::Render() {
     }
 
     CGObject_C* object = ClntObjMgrObjectPtr(this->m_guid, TYPE_OBJECT, __FILE__, __LINE__);
+#if defined(WOWDECOMP_ARCH_64)
+    this->Render(object);
+}
 
+void PLAYERNAMEDESC::Render(CGObject_C* object) {
     if (!object) {
         return;
     }
+#else
+    if (!object) {
+        return;
+    }
+#endif
 
     int32_t showName = object->ShouldRenderObjectName(s_nameMask);
     float lineHeight = PlayerNameComputeScale(object) * 0.2f;
@@ -488,7 +506,11 @@ void PLAYERNAMEDESC::RenderIfVisible(CM2Model* model, const CM2Lighting* lightin
     CGObject_C* object = ClntObjMgrObjectPtr(desc->m_guid, TYPE_OBJECT, __FILE__, __LINE__);
 
     if (object && object->m_worldModel->IsDrawable(0, 0)) {
+#if defined(WOWDECOMP_ARCH_64)
+        desc->Render(object);
+#else
         desc->Render();
+#endif
     }
 }
 

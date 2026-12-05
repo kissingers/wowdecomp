@@ -35,9 +35,9 @@ static float SmoothNoise2D(int32_t x, int32_t y) {
 // VERIFY: 539c8248 auto
 // OFFSET: 0x009854D0
 static float InterpolatedNoise2D(float x, float y) {
-    float floorX = floor(x);
+    float floorX = floorf(x);
     float fractionX = x - floorX;
-    float floorY = floor(y);
+    float floorY = floorf(y);
 
     int32_t ix = static_cast<int32_t>(floorX);
     int32_t iy = static_cast<int32_t>(floorY);
@@ -59,7 +59,7 @@ float NTempest::Distance(const CAaBox& box, const C3Vector& point) {
     float y = box.b.y <= point.y ? (box.t.y >= point.y ? point.y : box.t.y) : box.b.y;
     float z = box.b.z <= point.z ? (box.t.z >= point.z ? point.z : box.t.z) : box.b.z;
     float dy = y - point.y;
-    return sqrt(dy * dy + (x - point.x) * (x - point.x) + (z - point.z) * (z - point.z));
+    return sqrtf(dy * dy + (x - point.x) * (x - point.x) + (z - point.z) * (z - point.z));
 }
 
 // VERIFY: 0b6b7f8b manual
@@ -264,8 +264,8 @@ bool NTempest::Intersect2d(const CAaBox& box, const CAaSphere& sphere, SolidInte
 bool NTempest::Intersect(const C3Ray& ray, const C4Plane& plane, float* t, C3Vector* hit, float tolerance) {
     float denom = ray.dir.y * plane.n.y + ray.dir.z * plane.n.z + plane.n.x * ray.dir.x;
 
-    if (fabs(denom) < 0.0001) {
-        if (fabs(ray.origin.y * plane.n.y + ray.origin.z * plane.n.z + ray.origin.x * plane.n.x + plane.d) >= tolerance) {
+    if (fabsf(denom) < 0.0001f) {
+        if (fabsf(ray.origin.y * plane.n.y + ray.origin.z * plane.n.z + ray.origin.x * plane.n.x + plane.d) >= tolerance) {
             return false;
         }
 
@@ -282,7 +282,7 @@ bool NTempest::Intersect(const C3Ray& ray, const C4Plane& plane, float* t, C3Vec
 
     if (t || hit) {
         float dist = ray.origin.x * plane.n.x + plane.n.z * ray.origin.z + plane.n.y * ray.origin.y + plane.d;
-        float param = fabs(dist) >= tolerance ? -(dist / denom) : 0.0f;
+        float param = fabsf(dist) >= tolerance ? -(dist / denom) : 0.0f;
 
         if (t) {
             *t = param;
@@ -349,6 +349,50 @@ bool NTempest::Intersect(const C3Ray& ray, const C3Vector* verts, const uint16_t
     float pz = e2y * ray.dir.x - e2x * ray.dir.y;
     float det = e1z * pz + py * e1y + px * e1x;
 
+#ifdef WOWDECOMP_ARCH_64
+    if (det > -0.000001f && det < 0.000001f) {
+        return false;
+    }
+
+    float absDet = det >= 0.0f ? det : -det;
+    float sign = det >= 0.0f ? 1.0f : -1.0f;
+    float lo = minBound * absDet;
+    float hi = maxBound * absDet;
+
+    float sx = ray.origin.x - v0.x;
+    float sy = ray.origin.y - v0.y;
+    float sz = ray.origin.z - v0.z;
+
+    float uNum = (py * sy + pz * sz + sx * px) * sign;
+
+    if (lo > uNum || uNum > hi) {
+        return false;
+    }
+
+    float qx = e1z * sy - sz * e1y;
+    float qy = sz * e1x - e1z * sx;
+    float qz = e1y * sx - e1x * sy;
+
+    float vNum = (ray.dir.z * qz + ray.dir.y * qy + ray.dir.x * qx) * sign;
+
+    if (lo > vNum || vNum + uNum > hi) {
+        return false;
+    }
+
+    if (t || uv) {
+        float invAbs = 1.0f / absDet;
+        if (t) {
+            *t = (sign * invAbs) * (qz * e2z + qy * e2y + qx * e2x);
+        }
+
+        if (uv) {
+            uv->x = uNum * invAbs;
+            uv->y = vNum * invAbs;
+        }
+    }
+
+    return true;
+#else
     if (det > -0.000001 && det < 0.000001) {
         return false;
     }
@@ -384,6 +428,7 @@ bool NTempest::Intersect(const C3Ray& ray, const C3Vector* verts, const uint16_t
     }
 
     return true;
+#endif
 }
 
 // VERIFY: 94d97d2a auto
@@ -408,6 +453,50 @@ bool NTempest::Intersect(const C3Ray& ray, const C3Vector* verts, const uint32_t
     float pz = e2y * ray.dir.x - e2x * ray.dir.y;
     float det = e1z * pz + py * e1y + px * e1x;
 
+#ifdef WOWDECOMP_ARCH_64
+    if (det > -0.000001f && det < 0.000001f) {
+        return false;
+    }
+
+    float absDet = det >= 0.0f ? det : -det;
+    float sign = det >= 0.0f ? 1.0f : -1.0f;
+    float lo = minBound * absDet;
+    float hi = maxBound * absDet;
+
+    float sx = ray.origin.x - v0.x;
+    float sy = ray.origin.y - v0.y;
+    float sz = ray.origin.z - v0.z;
+
+    float uNum = (py * sy + pz * sz + sx * px) * sign;
+
+    if (lo > uNum || uNum > hi) {
+        return false;
+    }
+
+    float qx = e1z * sy - sz * e1y;
+    float qy = sz * e1x - e1z * sx;
+    float qz = e1y * sx - e1x * sy;
+
+    float vNum = (ray.dir.z * qz + ray.dir.y * qy + ray.dir.x * qx) * sign;
+
+    if (lo > vNum || vNum + uNum > hi) {
+        return false;
+    }
+
+    if (t || uv) {
+        float invAbs = 1.0f / absDet;
+        if (t) {
+            *t = (sign * invAbs) * (qz * e2z + qy * e2y + qx * e2x);
+        }
+
+        if (uv) {
+            uv->x = uNum * invAbs;
+            uv->y = vNum * invAbs;
+        }
+    }
+
+    return true;
+#else
     if (det > -0.000001 && det < 0.000001) {
         return false;
     }
@@ -443,6 +532,7 @@ bool NTempest::Intersect(const C3Ray& ray, const C3Vector* verts, const uint32_t
     }
 
     return true;
+#endif
 }
 
 // VERIFY: 5f98cf71 manual
@@ -495,7 +585,7 @@ float NTempest::DistanceFromPolygonEdge(const C3Vector& point, const C3Vector* v
         segment.b = verts[prev];
         segment.t = verts[i];
 
-        float distance = sqrt(DistanceSquared(segment, point, nullptr));
+        float distance = sqrtf(DistanceSquared(segment, point, nullptr));
 
         if (best > distance) {
             best = distance;
@@ -528,7 +618,7 @@ float NTempest::DistanceFromPolygon(const C3Vector& point, const C3Vector* verts
     }
 
     if (Intersect(hit, verts, count, plane.n.MajorAxis())) {
-        return fabs(point.x * plane.n.x + plane.n.y * point.y + plane.n.z * point.z + plane.d);
+        return fabsf(point.x * plane.n.x + plane.n.y * point.y + plane.n.z * point.z + plane.d);
     }
 
     return DistanceFromPolygonEdge(point, verts, count);

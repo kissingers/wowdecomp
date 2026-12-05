@@ -1,6 +1,9 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <xmmintrin.h>
+#endif
 #include "Engine/Source/Tempest/CMath.h"
 
 // STATIC: 0x00A9B660
@@ -274,7 +277,7 @@ bool CMath::solvequad_(float a, float b, float c, float& r0, float& r1) {
         return false;
     }
 
-    float root = sqrt(bb - fourAC);
+    float root = sqrtf(bb - fourAC);
     float q = (b > 0.0f ? b + root : b - root) * -0.5f;
     float inv = 1.0f / (q * a);
     float x0 = q * (inv * q);
@@ -378,11 +381,15 @@ int32_t CMath::ftrunc(float f) {
 // VERIFY: 5b628ede manual
 // OFFSET: 0x005773B0
 int32_t CMath::fint_n(float f) {
+#ifdef WOWDECOMP_ARCH_64
+    return _mm_cvttss_si32(_mm_set_ss(f > 0.0f ? f + 0.5f : f - 0.5f));
+#else
     if (f > 0.0f) {
         return static_cast<uint32_t>(f + 0.5f);
     }
 
     return static_cast<int32_t>(f - 0.5f);
+#endif
 }
 
 // VERIFY: 1cf74ffc manual

@@ -97,6 +97,158 @@ static bool ParseTrailingTokens(const char* token, WOWGUID& guid, CGPlayer_C* pl
 // VERIFY: 618bd45a auto
 // OFFSET: 0x0060ABF0
 bool Script_GetGUIDFromToken(const char* token, WOWGUID& guid, bool defaultToTarget) {
+#if defined(WOWDECOMP_ARCH_64)
+    if (!token || !*token) {
+        if (!defaultToTarget) {
+            return false;
+        }
+
+        guid = CGGameUI::m_lockedTarget;
+        return true;
+    }
+
+    CGPlayer_C* player = nullptr;
+    auto getPlayer = [&player]() -> CGPlayer_C* {
+        if (!player) {
+            player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
+        }
+        return player;
+    };
+
+    const char* name = token;
+    guid = WOWGUID();
+
+    switch (static_cast<unsigned char>(token[0]) | 0x20) {
+        case 'a':
+            if (!SStrCmpI(token, "arenapet", 8)) {
+                token += 8;
+                guid = CGBattlefieldInfo::GetArenaOpponentPet(SStrToUnsigned(&token) - 1);
+            } else if (!SStrCmpI(token, "arena", 5)) {
+                token += 5;
+                guid = CGBattlefieldInfo::GetArenaOpponent(SStrToUnsigned(&token) - 1);
+            }
+            break;
+        case 'b':
+            if (!SStrCmpI(token, "boss", 4)) {
+                token += 4;
+                guid = CGInstanceEncounter_C::GetBoss(SStrToUnsigned(&token) - 1);
+            }
+            break;
+        case 'c':
+            if (!SStrCmpI(token, "commentator", 11)) {
+                token += 11;
+                guid.m_guid = CGCommentator::s_Commentator.GetArenaMember(SStrToUnsigned(&token) - 1);
+            }
+            break;
+        case 'f':
+            if (!SStrCmpI(token, "focus", 5)) {
+                token += 5;
+                guid = CGGameUI::m_focusTarget;
+            }
+            break;
+        case 'm':
+            if (!SStrCmpI(token, "mouseover", 9)) {
+                token += 9;
+                guid = CGGameUI::m_currentObjectTrack;
+
+                if (!ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__) && !CGGameUI::IsRaidMemberOrPet(guid)) {
+                    guid = WOWGUID();
+                }
+            }
+            break;
+        case 'n':
+            if (!SStrCmpI(token, "npc", STORM_MAX_STR)) {
+                token += 3;
+                guid = CGGameUI::m_interactTarget;
+            } else if (!SStrCmpI(token, "none", STORM_MAX_STR)) {
+                token += 4;
+                guid.m_guid = 0xFFFFFFFFFFFFFFFFULL;
+            }
+            break;
+        case 'p':
+            if (!SStrCmpI(token, "player", 6)) {
+                token += 6;
+                CGPlayer_C* p = getPlayer();
+                guid = p ? p->m_obj->m_guid : WOWGUID();
+            } else if (!SStrCmpI(token, "pet", 3)) {
+                token += 3;
+                CGPlayer_C* p = getPlayer();
+                if (p) {
+                    guid = p->m_unit->m_unitFieldCharm != WOWGUID() ? p->m_unit->m_unitFieldCharm : p->m_unit->m_unitFieldSummon;
+                } else {
+                    guid = WOWGUID();
+                }
+            } else if (!SStrCmpI(token, "partypet", 8)) {
+                token += 8;
+                guid = CGGameUI::GetPartyMemberPet(SStrToUnsigned(&token) - 1);
+            } else if (!SStrCmpI(token, "party", 5)) {
+                token += 5;
+                guid = CGGameUI::GetPartyMember(SStrToUnsigned(&token) - 1);
+            }
+            break;
+        case 'q':
+            if (!SStrCmpI(token, "questnpc", STORM_MAX_STR)) {
+                token += 8;
+                guid = *GetCurrentQuestGiverGUID();
+            }
+            break;
+        case 'r':
+            if (!SStrCmpI(token, "raidpet", 7)) {
+                token += 7;
+                guid = CGGameUI::GetRaidMemberPet(SStrToUnsigned(&token) - 1);
+            } else if (!SStrCmpI(token, "raid", 4)) {
+                token += 4;
+                guid = GetRaidMemberGUID(SStrToUnsigned(&token) - 1);
+            }
+            break;
+        case 't':
+            if (!SStrCmpI(token, "target", 6)) {
+                token += 6;
+                guid = CGGameUI::m_lockedTarget;
+            }
+            break;
+        case 'v':
+            if (!SStrCmpI(token, "vehicle", 7)) {
+                token += 7;
+                CGPlayer_C* p = getPlayer();
+                guid = p && p->IsSeatedInVehicle() ? WOWGUID { p->GetTransportGUID() } : WOWGUID();
+            }
+            break;
+        default:
+            break;
+    }
+
+    if (guid != WOWGUID() || !*token) {
+        if (*token) {
+            getPlayer();
+        }
+        if (ParseTrailingTokens(token, guid, player)) {
+            if (guid == WOWGUID()) {
+                guid.m_guid = 0xFFFFFFFFFFFFFFFEULL;
+            }
+
+            return true;
+        }
+    }
+
+    if (guid != WOWGUID() || !Script_GetGUIDFromString(&name, guid)) {
+        return false;
+    }
+
+    if (*name) {
+        getPlayer();
+    }
+
+    if (!ParseTrailingTokens(name, guid, player)) {
+        return false;
+    }
+
+    if (guid == WOWGUID()) {
+        guid.m_guid = 0xFFFFFFFFFFFFFFFEULL;
+    }
+
+    return true;
+#else
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
 
     if (!token || !*token) {
@@ -190,6 +342,7 @@ bool Script_GetGUIDFromToken(const char* token, WOWGUID& guid, bool defaultToTar
     }
 
     return true;
+#endif
 }
 
 // VERIFY: 07aadd67 manual
@@ -232,30 +385,29 @@ void Script_SendUniqueSignalToAllUnits(int32_t signal) {
         const WOWGUID& pet = player->m_unit->m_unitFieldCharm ? player->m_unit->m_unitFieldCharm : player->m_unit->m_unitFieldSummon;
 
         if (pet) {
-            const WOWGUID& target = player->m_unit->m_unitFieldCharm ? player->m_unit->m_unitFieldCharm : player->m_unit->m_unitFieldSummon;
-            Script_SendUniqueSignal(target, signal);
+            Script_SendUniqueSignal(pet, signal);
         }
     }
 
     for (uint32_t i = 0; i < CGPartyInfo::GetNumPartyMembers(); i++) {
-        if (CGGameUI::GetPartyMember(i)) {
-            WOWGUID member = CGGameUI::GetPartyMember(i);
+        WOWGUID member = CGGameUI::GetPartyMember(i);
+        if (member) {
             Script_SendUniqueSignal(member, signal);
 
-            if (CGGameUI::GetPartyMemberPet(i)) {
-                WOWGUID pet = CGGameUI::GetPartyMemberPet(i);
+            WOWGUID pet = CGGameUI::GetPartyMemberPet(i);
+            if (pet) {
                 Script_SendUniqueSignal(pet, signal);
             }
         }
     }
 
     for (uint32_t i = 0; i < CGRaidInfo::m_numMembers; i++) {
-        if (GetRaidMemberGUID(i)) {
-            WOWGUID member = GetRaidMemberGUID(i);
+        WOWGUID member = GetRaidMemberGUID(i);
+        if (member) {
             Script_SendUniqueSignal(member, signal);
 
-            if (CGGameUI::GetRaidMemberPet(i)) {
-                WOWGUID pet = CGGameUI::GetRaidMemberPet(i);
+            WOWGUID pet = CGGameUI::GetRaidMemberPet(i);
+            if (pet) {
                 Script_SendUniqueSignal(pet, signal);
             }
         }
@@ -266,33 +418,18 @@ void Script_SendUniqueSignalToAllUnits(int32_t signal) {
             continue;
         }
 
-        if (CGBattlefieldInfo::m_arenaOpponents[i]) {
-            WOWGUID opponent = CGBattlefieldInfo::m_arenaOpponents[i];
+        WOWGUID opponent = CGBattlefieldInfo::m_arenaOpponents[i];
+        if (opponent) {
             Script_SendUniqueSignal(opponent, signal);
         }
 
-        CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGBattlefieldInfo::m_arenaOpponents[i], TYPE_UNIT, __FILE__, __LINE__));
-        WOWGUID pet;
-
-        if (unit) {
-            const WOWGUID& unitPet = unit->m_unit->m_unitFieldCharm ? unit->m_unit->m_unitFieldCharm : unit->m_unit->m_unitFieldSummon;
-            pet = unitPet;
-        } else {
-            pet = CGBattlefieldInfo::m_arenaOpponentPets[i][0];
-        }
+        CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(opponent, TYPE_UNIT, __FILE__, __LINE__));
+        WOWGUID pet = unit
+            ? (unit->m_unit->m_unitFieldCharm ? unit->m_unit->m_unitFieldCharm : unit->m_unit->m_unitFieldSummon)
+            : CGBattlefieldInfo::m_arenaOpponentPets[i][0];
 
         if (pet) {
-            unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGBattlefieldInfo::m_arenaOpponents[i], TYPE_UNIT, __FILE__, __LINE__));
-            WOWGUID petGuid;
-
-            if (unit) {
-                const WOWGUID& unitPet = unit->m_unit->m_unitFieldCharm ? unit->m_unit->m_unitFieldCharm : unit->m_unit->m_unitFieldSummon;
-                petGuid = unitPet;
-            } else {
-                petGuid = CGBattlefieldInfo::m_arenaOpponentPets[i][0];
-            }
-
-            Script_SendUniqueSignal(petGuid, signal);
+            Script_SendUniqueSignal(pet, signal);
         }
     }
 

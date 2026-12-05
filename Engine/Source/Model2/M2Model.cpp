@@ -6,6 +6,9 @@
 #include <cstring>
 #include <new>
 #include <xmmintrin.h>
+#ifdef WOWDECOMP_ARCH_64
+#include <emmintrin.h>
+#endif
 #if defined(_MSC_VER)
 #include <malloc.h>
 #else
@@ -2328,6 +2331,24 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
     }
 }
 
+static inline C4Quaternion UnpackCompQuatSSE(const M2CompQuat& k) {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128i raw = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(k.m_values));
+    const __m128i u32 = _mm_unpacklo_epi16(raw, _mm_setzero_si128());
+    const __m128 f = _mm_sub_ps(_mm_mul_ps(_mm_cvtepi32_ps(u32), _mm_set1_ps(0.000030518044f)), _mm_set1_ps(1.0f));
+    C4Quaternion q;
+    _mm_storeu_ps(&q.x, f);
+    return q;
+#else
+    C4Quaternion q;
+    q.x = k.m_values[0] * 0.000030518044f - 1.0f;
+    q.y = k.m_values[1] * 0.000030518044f - 1.0f;
+    q.z = k.m_values[2] * 0.000030518044f - 1.0f;
+    q.w = k.m_values[3] * 0.000030518044f - 1.0f;
+    return q;
+#endif
+}
+
 // VERIFY: 3e6ce0d8 auto
 // OFFSET: 0x00828680
 template <>
@@ -2341,14 +2362,22 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
         model->FindKey(&bone->m_sequence, track, modelTrack.m_currentKey, key1, ratio);
 
         if (track.m_trackType == M2TRACK_NONE) {
+#ifdef WOWDECOMP_ARCH_64
+            modelTrack.m_currentValue = UnpackCompQuatSSE(keys[modelTrack.m_currentKey]);
+#else
             M2CompQuat& key = keys[modelTrack.m_currentKey];
             modelTrack.m_currentValue.x = key.m_values[0] * 0.000030518044f - 1.0f;
             modelTrack.m_currentValue.y = key.m_values[1] * 0.000030518044f - 1.0f;
             modelTrack.m_currentValue.z = key.m_values[2] * 0.000030518044f - 1.0f;
             modelTrack.m_currentValue.w = key.m_values[3] * 0.000030518044f - 1.0f;
+#endif
             return;
         }
 
+#ifdef WOWDECOMP_ARCH_64
+        C4Quaternion q0 = UnpackCompQuatSSE(keys[modelTrack.m_currentKey]);
+        C4Quaternion q1 = UnpackCompQuatSSE(keys[key1]);
+#else
         M2CompQuat& k0 = keys[modelTrack.m_currentKey];
         M2CompQuat& k1 = keys[key1];
         C4Quaternion q0;
@@ -2361,6 +2390,7 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
         q1.y = k1.m_values[1] * 0.000030518044f - 1.0f;
         q1.z = k1.m_values[2] * 0.000030518044f - 1.0f;
         q1.w = k1.m_values[3] * 0.000030518044f - 1.0f;
+#endif
         modelTrack.m_currentValue = C4Quaternion::Nlerp(ratio, q0, q1);
     } else {
         modelTrack.m_currentValue = defaultValue;
@@ -2379,6 +2409,10 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
             uint32_t key1;
             float ratio;
             model->FindKey(&bone->m_secondarySequence, track, modelTrack.m_secondaryKey, key1, ratio);
+#ifdef WOWDECOMP_ARCH_64
+            C4Quaternion q0 = UnpackCompQuatSSE(blendKeys[modelTrack.m_secondaryKey]);
+            C4Quaternion q1 = UnpackCompQuatSSE(blendKeys[key1]);
+#else
             M2CompQuat& k0 = blendKeys[modelTrack.m_secondaryKey];
             M2CompQuat& k1 = blendKeys[key1];
             C4Quaternion q0;
@@ -2391,6 +2425,7 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
             q1.y = k1.m_values[1] * 0.000030518044f - 1.0f;
             q1.z = k1.m_values[2] * 0.000030518044f - 1.0f;
             q1.w = k1.m_values[3] * 0.000030518044f - 1.0f;
+#endif
             blend = C4Quaternion::Nlerp(ratio, q0, q1);
         } else {
             blend = defaultValue;
@@ -3002,6 +3037,48 @@ void CM2Model::RenderModelBatchListShadowMap(int32_t untextured, const CModelBat
 // VERIFY: 0efd8ae8 manual
 // OFFSET: 0x00829F40
 void CM2Model::TransformVerticesNoUVSelect_cpp(const CM2Model* model, const M2SkinSection* section, M2VertexPNT2* out) {
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t weights = 0;
+    uint32_t indices = 0;
+    const C44Matrix* bones = model->m_boneMatrices;
+    const uint32_t boneCount = M2ModelBoneCount(model);
+    M2Vertex* vertex = &model->m_shared->m_data->m_vertices[section->m_vertexStart];
+    M2Vertex* end = vertex + section->m_vertexCount;
+    __m128 row0 = _mm_setzero_ps();
+    __m128 row1 = _mm_setzero_ps();
+    __m128 row2 = _mm_setzero_ps();
+    __m128 row3 = _mm_setzero_ps();
+
+    for (; vertex < end; vertex++, out++) {
+        if (static_cast<uint32_t>(vertex->m_weights) != weights || static_cast<uint32_t>(vertex->m_indices) != indices) {
+            weights = static_cast<uint32_t>(vertex->m_weights);
+            indices = static_cast<uint32_t>(vertex->m_indices);
+
+            __m128 weight = _mm_set1_ps(vertex->m_weights.b[0] * 0.0039215689f);
+            const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)]);
+            row0 = _mm_mul_ps(_mm_loadu_ps(&bone[0]), weight);
+            row1 = _mm_mul_ps(_mm_loadu_ps(&bone[4]), weight);
+            row2 = _mm_mul_ps(_mm_loadu_ps(&bone[8]), weight);
+            row3 = _mm_mul_ps(_mm_loadu_ps(&bone[12]), weight);
+
+            for (uint32_t k = 1; k < 4 && vertex->m_weights.b[k]; k++) {
+                weight = _mm_set1_ps(vertex->m_weights.b[k] * 0.0039215689f);
+                bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices.b[k], boneCount)]);
+                row0 = _mm_add_ps(row0, _mm_mul_ps(_mm_loadu_ps(&bone[0]), weight));
+                row1 = _mm_add_ps(row1, _mm_mul_ps(_mm_loadu_ps(&bone[4]), weight));
+                row2 = _mm_add_ps(row2, _mm_mul_ps(_mm_loadu_ps(&bone[8]), weight));
+                row3 = _mm_add_ps(row3, _mm_mul_ps(_mm_loadu_ps(&bone[12]), weight));
+            }
+        }
+
+        __m128 normal = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(vertex->m_normal.x), row0), _mm_mul_ps(_mm_set1_ps(vertex->m_normal.y), row1)), _mm_mul_ps(_mm_set1_ps(vertex->m_normal.z), row2));
+        __m128 position = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(vertex->m_position.x), row0), _mm_mul_ps(_mm_set1_ps(vertex->m_position.y), row1)), _mm_mul_ps(_mm_set1_ps(vertex->m_position.z), row2)), row3);
+        _mm_storeu_ps(&out->m_position.x, position);
+        _mm_storeu_ps(&out->m_normal.x, normal);
+        out->m_texcoord[0] = vertex->m_texcoord[0];
+        out->m_texcoord[1] = vertex->m_texcoord[1];
+    }
+#else
     C44Matrix matrix;
     uint32_t weights = 0;
     uint32_t indices = 0;
@@ -3057,6 +3134,7 @@ void CM2Model::TransformVerticesNoUVSelect_cpp(const CM2Model* model, const M2Sk
         out->m_texcoord[0] = vertex->m_texcoord[0];
         out->m_texcoord[1] = vertex->m_texcoord[1];
     }
+#endif
 }
 
 // VERIFY: 3101ba14 manual
@@ -3148,10 +3226,12 @@ void CM2Model::TransformVerticesOneBone_cpp(CM2Model* model, M2SkinSection* sect
 // VERIFY: edef765a manual
 // OFFSET: 0x0082A600
 void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, uint8_t* vertices, int32_t texCoord) {
+#ifndef WOWDECOMP_ARCH_64
     if (reinterpret_cast<uintptr_t>(vertices) & 0xF) {
         CM2Model::TransformVertices_cpp(model, section, vertices, texCoord);
         return;
     }
+#endif
 
     uint32_t weights = 0;
     uint32_t indices = 0;
@@ -3173,24 +3253,24 @@ void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, ui
             // MODIFIED: each index is bounded before it reaches the array; see M2ClampBoneIndex.
             __m128 weight = _mm_set1_ps(vertex->m_weights[0] * 0.0039215689f);
             const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices[0], boneCount)]);
-            row0 = _mm_mul_ps(_mm_load_ps(&bone[0]), weight);
-            row1 = _mm_mul_ps(_mm_load_ps(&bone[4]), weight);
-            row2 = _mm_mul_ps(_mm_load_ps(&bone[8]), weight);
-            row3 = _mm_mul_ps(_mm_load_ps(&bone[12]), weight);
+            row0 = _mm_mul_ps(_mm_loadu_ps(&bone[0]), weight);
+            row1 = _mm_mul_ps(_mm_loadu_ps(&bone[4]), weight);
+            row2 = _mm_mul_ps(_mm_loadu_ps(&bone[8]), weight);
+            row3 = _mm_mul_ps(_mm_loadu_ps(&bone[12]), weight);
 
             for (uint32_t i = 1; i < 4 && vertex->m_weights[i]; i++) {
                 weight = _mm_set1_ps(vertex->m_weights[i] * 0.0039215689f);
                 bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices[i], boneCount)]);
-                row0 = _mm_add_ps(row0, _mm_mul_ps(_mm_load_ps(&bone[0]), weight));
-                row1 = _mm_add_ps(row1, _mm_mul_ps(_mm_load_ps(&bone[4]), weight));
-                row2 = _mm_add_ps(row2, _mm_mul_ps(_mm_load_ps(&bone[8]), weight));
-                row3 = _mm_add_ps(row3, _mm_mul_ps(_mm_load_ps(&bone[12]), weight));
+                row0 = _mm_add_ps(row0, _mm_mul_ps(_mm_loadu_ps(&bone[0]), weight));
+                row1 = _mm_add_ps(row1, _mm_mul_ps(_mm_loadu_ps(&bone[4]), weight));
+                row2 = _mm_add_ps(row2, _mm_mul_ps(_mm_loadu_ps(&bone[8]), weight));
+                row3 = _mm_add_ps(row3, _mm_mul_ps(_mm_loadu_ps(&bone[12]), weight));
             }
         }
 
         __m128 normal = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(vertex->m_normal.x), row0), _mm_mul_ps(_mm_set1_ps(vertex->m_normal.y), row1)), _mm_mul_ps(_mm_set1_ps(vertex->m_normal.z), row2));
         __m128 position = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(vertex->m_position.x), row0), _mm_mul_ps(_mm_set1_ps(vertex->m_position.y), row1)), _mm_mul_ps(_mm_set1_ps(vertex->m_position.z), row2)), row3);
-        _mm_store_ps(&out[0], position);
+        _mm_storeu_ps(&out[0], position);
         _mm_storeu_ps(&out[3], normal);
         out[6] = vertex->m_texcoord[texCoord].x;
         out[7] = vertex->m_texcoord[texCoord].y;
@@ -3202,10 +3282,12 @@ void CM2Model::TransformVertices_sse(CM2Model* model, M2SkinSection* section, ui
 // VERIFY: 9d870aa4 manual
 // OFFSET: 0x0082AC10
 void CM2Model::TransformVerticesOneBone_sse(CM2Model* model, M2SkinSection* section, uint8_t* vertices, int32_t texCoord) {
+#ifndef WOWDECOMP_ARCH_64
     if (reinterpret_cast<uintptr_t>(vertices) & 0xF) {
         CM2Model::TransformVerticesOneBone_cpp(model, section, vertices, texCoord);
         return;
     }
+#endif
 
     const C44Matrix* bones = model->m_boneMatrices;
     const uint32_t boneCount = M2ModelBoneCount(model);
@@ -3216,12 +3298,12 @@ void CM2Model::TransformVerticesOneBone_sse(CM2Model* model, M2SkinSection* sect
     for (; vertex < end; vertex++, out += 8) {
         // MODIFIED: bounded before it reaches the array; see M2ClampBoneIndex.
         const float* bone = reinterpret_cast<const float*>(&bones[M2ClampBoneIndex(vertex->m_indices.b[0], boneCount)]);
-        __m128 row0 = _mm_load_ps(&bone[0]);
-        __m128 row1 = _mm_load_ps(&bone[4]);
-        __m128 row2 = _mm_load_ps(&bone[8]);
-        __m128 position = _mm_add_ps(_mm_add_ps(_mm_mul_ps(row2, _mm_set1_ps(vertex->m_position.z)), _mm_add_ps(_mm_mul_ps(row1, _mm_set1_ps(vertex->m_position.y)), _mm_mul_ps(row0, _mm_set1_ps(vertex->m_position.x)))), _mm_load_ps(&bone[12]));
+        __m128 row0 = _mm_loadu_ps(&bone[0]);
+        __m128 row1 = _mm_loadu_ps(&bone[4]);
+        __m128 row2 = _mm_loadu_ps(&bone[8]);
+        __m128 position = _mm_add_ps(_mm_add_ps(_mm_mul_ps(row2, _mm_set1_ps(vertex->m_position.z)), _mm_add_ps(_mm_mul_ps(row1, _mm_set1_ps(vertex->m_position.y)), _mm_mul_ps(row0, _mm_set1_ps(vertex->m_position.x)))), _mm_loadu_ps(&bone[12]));
         __m128 normal = _mm_add_ps(_mm_add_ps(_mm_mul_ps(row0, _mm_set1_ps(vertex->m_normal.x)), _mm_mul_ps(row1, _mm_set1_ps(vertex->m_normal.y))), _mm_mul_ps(_mm_set1_ps(vertex->m_normal.z), row2));
-        _mm_store_ps(&out[0], position);
+        _mm_storeu_ps(&out[0], position);
         _mm_storeu_ps(&out[3], normal);
         out[6] = vertex->m_texcoord[texCoord].x;
         out[7] = vertex->m_texcoord[texCoord].y;

@@ -75,21 +75,7 @@ double System_Time::MeasureDrift(int64_t frequency, LARGE_INTEGER* counter, DWOR
 
 // OFFSET: 0x00428FF0
 uint64_t System_Time::GetTickCount64() {
-    while (s_tickLock.Increment() != 1) {
-        s_tickLock.Decrement();
-        Sleep(0);
-    }
-
-    DWORD tick = GetTickCount();
-
-    if (tick < s_lastTickCount) {
-        s_tickCountHigh += 0x100000000;
-    }
-
-    s_lastTickCount = tick;
-    s_tickLock.Decrement();
-
-    return s_tickCountHigh + s_lastTickCount;
+    return ::GetTickCount64();
 }
 
 // OFFSET: 0x00429070
@@ -189,19 +175,7 @@ bool System_Time::CalibrateFrequency(LARGE_INTEGER* frequency) {
 
 // OFFSET: 0x004337C0
 bool System_Time::InitFrequency(LARGE_INTEGER* frequency) {
-    OSVERSIONINFOA versionInfo;
-    versionInfo.dwOSVersionInfoSize = sizeof(versionInfo);
-    GetVersionExA(&versionInfo);
-
-    if (versionInfo.dwMajorVersion >= 6) {
-        return QueryPerformanceFrequency(frequency) != 0;
-    }
-
-    if (versionInfo.dwMajorVersion >= 5 && versionInfo.dwMinorVersion) {
-        return CalibrateFrequency(frequency);
-    }
-
-    return false;
+    return QueryPerformanceFrequency(frequency) != 0;
 }
 
 // OFFSET: 0x00435C80

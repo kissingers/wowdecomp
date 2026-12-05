@@ -38,6 +38,9 @@ class PLAYERNAMEDESC {
     ~PLAYERNAMEDESC();
     void Render();
     static void RenderIfVisible(CM2Model* model, const CM2Lighting* lighting, void* arg);
+#if defined(WOWDECOMP_ARCH_64)
+    void Render(CGObject_C* object);
+#endif
 };
 
 extern uint32_t s_nameMask;
@@ -53,6 +56,9 @@ void PlayerNameDeleteText(PLAYERNAMEDESC* desc, uint32_t type);
 void PlayerNameTriggerColorUpdate(PLAYERNAMEDESC* desc);
 void PlayerNameTriggerNameRegenerate(PLAYERNAMEDESC* desc);
 void PlayerNameUpdateDrawCallback(PLAYERNAMEDESC* desc);
+#if defined(WOWDECOMP_ARCH_64)
+void PlayerNameUpdateDrawCallback(PLAYERNAMEDESC* desc, CGObject_C* object);
+#endif
 bool PlayerNameShowing(PLAYERNAMEDESC* desc);
 float PlayerNameComputeScale(CGObject_C* object);
 

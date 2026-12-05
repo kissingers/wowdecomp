@@ -37,8 +37,18 @@ class ubyte4 {
     public:
     /* 0000 */ uint8_t b [4];
 
+#if defined(WOWDECOMP_ARCH_64)
+    inline uint8_t operator[](uint32_t index) const {
+        return this->b[index];
+    }
+
+    inline operator uint32_t() const {
+        return *reinterpret_cast<const uint32_t*>(this->b);
+    }
+#else
     uint8_t operator[](uint32_t index) const;
     operator uint32_t() const;
+#endif
 };
 
 template <class T>

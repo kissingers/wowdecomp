@@ -357,6 +357,7 @@
     #endif
     #define FMOD_SUPPORT_EAX
     #define FMOD_SUPPORT_PRAGMAPACK
+    #define FMOD_SUPPORT_SIMD
 
     #undef FMOD_SUPPORT_CELT
 

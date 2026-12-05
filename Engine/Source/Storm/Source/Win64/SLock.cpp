@@ -6,7 +6,7 @@
 #include "Engine/Source/Storm/Source/SThread.h"
 #include "Engine/Source/Storm/H/storm.h"
 
-#define SLOCK_SPIN_NOPS() __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop(); __nop();
+#define SLOCK_SPIN_NOPS() _mm_pause()
 
 // STATIC: 0x00ADE8B8
 static uint32_t s_spinCount = 1;
@@ -210,7 +210,7 @@ void SRWLock::SURWLockLeave(volatile SURWLOCK* surwlock, int32_t fromwriting) {
 
 // OFFSET: 0x00774620
 SCritSect::SCritSect() {
-    InitializeCriticalSection(&this->m_critsect);
+    InitializeCriticalSectionEx(&this->m_critsect, 4000, CRITICAL_SECTION_NO_DEBUG_INFO);
 }
 
 // OFFSET: 0x00774630
@@ -234,9 +234,7 @@ SSyncObject::SSyncObject() {
 }
 
 // OFFSET: 0x00774660
-void CSRWLock::Leave(int32_t fromwriting) {
-    SRWLock::SURWLockLeave(&this->m_opaqueData, fromwriting);
-}
+// CSRWLock is implemented inline via Win32 SRWLOCK in SLock.h on x64.
 
 // OFFSET: 0x00774680
 int32_t SSyncObject::Valid() {
@@ -365,17 +363,7 @@ inline void SRWLock::SURWLockDelete(volatile SURWLOCK* surwlock) {
     }
 }
 
-// OFFSET: 0x00774820
-CSRWLock::CSRWLock() {
-    SRWLock::IOsRWLockIncRef();
-    SRWLock::SURWLockInitialize(&this->m_opaqueData);
-}
-
-// OFFSET: 0x00774870
-CSRWLock::~CSRWLock() {
-    SRWLock::SURWLockDelete(&this->m_opaqueData);
-    SRWLock::IOsRWLockDecRef();
-}
+// CSRWLock::CSRWLock / ~CSRWLock / Enter are inline in SLock.h on x64.
 
 // OFFSET: 0x007748E0
 SSyncObject::~SSyncObject() {
@@ -569,11 +557,6 @@ void SRWLock::SURWLockEnter(volatile SURWLOCK* surwlock, int32_t forwriting) {
         CDebugSCritSect::DumpAllEntries();
         CDebugSRWLock::DumpAllEntries();
     }
-}
-
-// OFFSET: 0x00774E80
-void CSRWLock::Enter(int32_t forwriting) {
-    SRWLock::SURWLockEnter(&this->m_opaqueData, forwriting);
 }
 
 #endif

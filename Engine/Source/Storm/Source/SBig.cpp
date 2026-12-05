@@ -1,5 +1,8 @@
 #include <cstdint>
 #include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include <new>
 #include "SBig.h"
 #include "Engine/Source/Storm/H/storm.h"
@@ -71,6 +74,11 @@ static uint32_t HighBitPos(const BigBuffer& a) {
         --index;
 
         if (a[index]) {
+#if defined(WOWDECOMP_ARCH_64)
+            unsigned long bit = 0;
+            _BitScanReverse(&bit, a[index]);
+            return static_cast<uint32_t>(bit) + 32 * index;
+#else
             uint32_t mask = 0x80000000;
 
             for (uint32_t bit = 32; bit; mask >>= 1) {
@@ -80,6 +88,7 @@ static uint32_t HighBitPos(const BigBuffer& a) {
                     return bit + 32 * index;
                 }
             }
+#endif
         }
     }
 
@@ -295,6 +304,13 @@ void STORMAPI SBigBitLen(BigData* a, uint32_t* bits) {
 
     uint32_t index = buffer.Count() - 1;
     uint32_t& high = buffer[index];
+#if defined(WOWDECOMP_ARCH_64)
+    unsigned long bit = 0;
+    if (!_BitScanReverse(&bit, high)) {
+        bit = 0;
+    }
+    *bits = 32 * index + static_cast<uint32_t>(bit) + 1;
+#else
     uint32_t bit = 31;
 
     do {
@@ -306,6 +322,7 @@ void STORMAPI SBigBitLen(BigData* a, uint32_t* bits) {
     } while (bit);
 
     *bits = 32 * index + bit + 1;
+#endif
 }
 
 // VERIFY: aa2a87ff auto

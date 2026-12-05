@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <emmintrin.h>
+#include <intrin.h>
+#endif
 #include "SOption.h"
 #include "Engine/Source/Storm/H/storm.h"
 
@@ -52,6 +56,12 @@ char* SStrChr(const char* string, char search) {
         return nullptr;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    if (!search) {
+        return nullptr;
+    }
+    return const_cast<char*>(strchr(string, static_cast<unsigned char>(search)));
+#else
     for (; *string; string++) {
         if (*string == search) {
             return const_cast<char*>(string);
@@ -59,6 +69,7 @@ char* SStrChr(const char* string, char search) {
     }
 
     return nullptr;
+#endif
 }
 
 // VERIFY: c2203f65 auto
@@ -69,6 +80,12 @@ char* SStrChrR(const char* string, char search) {
         return nullptr;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    if (!search) {
+        return nullptr;
+    }
+    return const_cast<char*>(strrchr(string, static_cast<unsigned char>(search)));
+#else
     const char* result = nullptr;
 
     for (; *string; string++) {
@@ -78,6 +95,7 @@ char* SStrChrR(const char* string, char search) {
     }
 
     return const_cast<char*>(result);
+#endif
 }
 
 // VERIFY: 8e9003dc auto
@@ -415,6 +433,15 @@ size_t STORMAPI SStrCopy(char* dest, const char* source, size_t destsize) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    if (!destsize) {
+        return 0;
+    }
+    size_t len = (destsize == STORM_MAX_STR) ? strlen(source) : strnlen(source, destsize - 1);
+    memcpy(dest, source, len);
+    dest[len] = 0;
+    return len;
+#else
     char* curr = dest;
 
     if (destsize == STORM_MAX_STR) {
@@ -431,6 +458,7 @@ size_t STORMAPI SStrCopy(char* dest, const char* source, size_t destsize) {
 
     *curr = 0;
     return curr - dest;
+#endif
 }
 
 // VERIFY: 4cf8cd50 manual
@@ -474,6 +502,9 @@ size_t STORMAPI SStrLen(const char* string) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    return strlen(string);
+#else
     const char* curr = string;
 
     while (*curr) {
@@ -481,6 +512,7 @@ size_t STORMAPI SStrLen(const char* string) {
     }
 
     return curr - string;
+#endif
 }
 
 // VERIFY: 32365d2c auto
@@ -491,6 +523,9 @@ size_t STORMAPI SStrLen(const uint16_t* string) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    return wcslen(reinterpret_cast<const wchar_t*>(string));
+#else
     const uint16_t* curr = string;
 
     while (*curr) {
@@ -498,6 +533,7 @@ size_t STORMAPI SStrLen(const uint16_t* string) {
     }
 
     return curr - string;
+#endif
 }
 
 // VERIFY: 2dc41369 auto
@@ -508,6 +544,26 @@ size_t STORMAPI SStrLenUTF8(const char* string) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    size_t byteLen = strlen(string);
+    size_t length = 0;
+    size_t i = 0;
+    const __m128i thresh = _mm_set1_epi8(-65);
+
+    for (; i + 16 <= byteLen; i += 16) {
+        __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(string + i));
+        uint32_t mask = static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpgt_epi8(v, thresh)));
+        length += __popcnt(mask);
+    }
+
+    for (; i < byteLen; i++) {
+        if ((string[i] & 0xC0) != 0x80) {
+            length++;
+        }
+    }
+
+    return length;
+#else
     size_t length = 0;
 
     for (; *string; string++) {
@@ -517,6 +573,7 @@ size_t STORMAPI SStrLenUTF8(const char* string) {
     }
 
     return length;
+#endif
 }
 
 // VERIFY: 4492ca41 manual
@@ -567,6 +624,23 @@ size_t STORMAPI SStrPack(char* dest, const char* source, size_t destsize) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    size_t existing = strlen(dest);
+    if (destsize == STORM_MAX_STR) {
+        size_t slen = strlen(source);
+        memcpy(dest + existing, source, slen + 1);
+        return existing + slen;
+    }
+    if (existing >= destsize - 1) {
+        dest[existing] = 0;
+        return existing;
+    }
+    size_t avail = destsize - 1 - existing;
+    size_t slen = strnlen(source, avail);
+    memcpy(dest + existing, source, slen);
+    dest[existing + slen] = 0;
+    return existing + slen;
+#else
     char* curr = dest;
 
     while (*curr) {
@@ -587,6 +661,7 @@ size_t STORMAPI SStrPack(char* dest, const char* source, size_t destsize) {
 
     *curr = 0;
     return curr - dest;
+#endif
 }
 
 // VERIFY: 98987d37 manual
@@ -771,6 +846,29 @@ void STORMAPI SStrTokenize(const char** string, char* buffer, size_t bufferchars
     }
 }
 
+#if defined(WOWDECOMP_ARCH_64)
+struct SStrHashLUT {
+    uint32_t table[256];
+    uint8_t fold[256];
+};
+
+static const SStrHashLUT s_strHashLut = []() constexpr {
+    SStrHashLUT lut{};
+    for (uint32_t ch = 0; ch < 256; ch++) {
+        lut.table[ch] = s_hashtable[ch >> 4] - s_hashtable[ch & 0xFu];
+        uint32_t f = ch;
+        if (f >= 'a' && f <= 'z') {
+            f -= 32;
+        }
+        if (f == '/') {
+            f = '\\';
+        }
+        lut.fold[ch] = static_cast<uint8_t>(f);
+    }
+    return lut;
+}();
+#endif
+
 // VERIFY: a6e9692a auto
 // OFFSET: 0x0076F340
 uint32_t STORMAPI SStrHash(const char* string, uint32_t flags, uint32_t seed) {
@@ -782,6 +880,21 @@ uint32_t STORMAPI SStrHash(const char* string, uint32_t flags, uint32_t seed) {
     uint32_t result = seed ? seed : 0x7FED7FED;
     uint32_t adjust = 0xEEEEEEEE;
 
+#if defined(WOWDECOMP_ARCH_64)
+    if (flags & SSTR_HASH_CASESENSITIVE) {
+        for (; *string; string++) {
+            uint32_t ch = static_cast<uint8_t>(*string);
+            result = s_strHashLut.table[ch] ^ (adjust + result);
+            adjust = ch + result + 33 * adjust + 3;
+        }
+    } else {
+        for (; *string; string++) {
+            uint32_t ch = s_strHashLut.fold[static_cast<uint8_t>(*string)];
+            result = s_strHashLut.table[ch] ^ (adjust + result);
+            adjust = ch + result + 33 * adjust + 3;
+        }
+    }
+#else
     if (flags & SSTR_HASH_CASESENSITIVE) {
         for (; *string; string++) {
             uint32_t ch = static_cast<uint8_t>(*string);
@@ -804,6 +917,7 @@ uint32_t STORMAPI SStrHash(const char* string, uint32_t flags, uint32_t seed) {
             adjust = ch + result + 33 * adjust + 3;
         }
     }
+#endif
 
     return result ? result : 1;
 }
@@ -817,9 +931,19 @@ static uint32_t bjhash(const uint8_t* k, uint32_t length, uint32_t initval) {
     uint32_t len = length;
 
     while (len >= 12) {
+#if defined(WOWDECOMP_ARCH_64)
+        uint32_t k0, k1, k2;
+        memcpy(&k0, k, 4);
+        memcpy(&k1, k + 4, 4);
+        memcpy(&k2, k + 8, 4);
+        a += k0;
+        b += k1;
+        c += k2;
+#else
         a += k[0] + (static_cast<uint32_t>(k[1]) << 8) + (static_cast<uint32_t>(k[2]) << 16) + (static_cast<uint32_t>(k[3]) << 24);
         b += k[4] + (static_cast<uint32_t>(k[5]) << 8) + (static_cast<uint32_t>(k[6]) << 16) + (static_cast<uint32_t>(k[7]) << 24);
         c += k[8] + (static_cast<uint32_t>(k[9]) << 8) + (static_cast<uint32_t>(k[10]) << 16) + (static_cast<uint32_t>(k[11]) << 24);
+#endif
         mix(a, b, c);
         k += 12;
         len -= 12;
@@ -863,6 +987,60 @@ uint32_t STORMAPI SStrHashHT(const char* string) {
     uint8_t* dest = buffer;
     uint32_t length = 0;
 
+#if defined(WOWDECOMP_ARCH_64)
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i lowA = _mm_set1_epi8('a' - 1);
+    const __m128i highZ = _mm_set1_epi8('z' + 1);
+    const __m128i caseDiff = _mm_set1_epi8(32);
+    const __m128i slash = _mm_set1_epi8('/');
+    const __m128i slashDiff = _mm_set1_epi8('\\' - '/');
+
+    while (length + 16 <= 1020) {
+        if ((reinterpret_cast<uintptr_t>(string) & 0xFFFu) > 0xFF0u) {
+            uint8_t ch = static_cast<uint8_t>(*string);
+            if (!ch) {
+                *dest = 0;
+                return bjhash(buffer, length, 0);
+            }
+            if (ch >= 0x80) {
+                break;
+            }
+            *dest++ = s_strHashLut.fold[ch];
+            string++;
+            length++;
+            continue;
+        }
+        __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(string));
+        uint32_t nulMask = static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)));
+        uint32_t nonAsciiMask = static_cast<uint32_t>(_mm_movemask_epi8(v));
+        if (nulMask | nonAsciiMask) {
+            break;
+        }
+        __m128i isLower = _mm_and_si128(_mm_cmpgt_epi8(v, lowA), _mm_cmpgt_epi8(highZ, v));
+        __m128i isSlash = _mm_cmpeq_epi8(v, slash);
+        v = _mm_sub_epi8(v, _mm_and_si128(isLower, caseDiff));
+        v = _mm_add_epi8(v, _mm_and_si128(isSlash, slashDiff));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dest), v);
+        string += 16;
+        dest += 16;
+        length += 16;
+    }
+
+    while (length < 1020) {
+        uint8_t ch = static_cast<uint8_t>(*string);
+        if (!ch) {
+            *dest = 0;
+            return bjhash(buffer, length, 0);
+        }
+        if (ch >= 0x80) {
+            break;
+        }
+        *dest++ = s_strHashLut.fold[ch];
+        string++;
+        length++;
+    }
+#endif
+
     while (*string && length < 1020) {
         uint32_t code;
         uint32_t upper;
@@ -903,6 +1081,9 @@ char* SStrStr(const char* string, const char* search) {
         return nullptr;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    return const_cast<char*>(strstr(string, search));
+#else
     size_t length = SStrLen(search);
 
     for (; *string; string++) {
@@ -912,6 +1093,7 @@ char* SStrStr(const char* string, const char* search) {
     }
 
     return nullptr;
+#endif
 }
 
 // VERIFY: 648bbc09 auto
@@ -1052,6 +1234,17 @@ int64_t STORMAPI SStrToInt64(const char* string) {
         string++;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    int64_t result = 0;
+    uint32_t digit;
+
+    while ((digit = static_cast<uint32_t>(static_cast<uint8_t>(*string) - '0')) < 10) {
+        result = result * 10 + digit;
+        string++;
+    }
+
+    return negative ? -result : result;
+#else
     int64_t result = 0;
     uint32_t value = 0;
     const char* start = string;
@@ -1075,6 +1268,7 @@ int64_t STORMAPI SStrToInt64(const char* string) {
     }
 
     return negative ? -result : result;
+#endif
 }
 
 // INLINED: [0x0076FB9E->0x0076FBB6]

@@ -72,7 +72,9 @@ FMOD_RESULT     FMOD_OS_Time_Sleep(unsigned int ms);
 
 #if defined(FMOD_SUPPORT_SIMD)
 
-    #if defined (PLATFORM_WINDOWS) || defined (PLATFORM_LINUX)
+    #if defined(PLATFORM_WINDOWS64)
+        #define FMOD_OS_SupportsSIMD() true;
+    #elif defined (PLATFORM_WINDOWS) || defined (PLATFORM_LINUX)
         #ifdef __cplusplus
         extern "C" {
         #endif

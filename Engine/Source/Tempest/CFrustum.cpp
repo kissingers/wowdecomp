@@ -114,6 +114,31 @@ void CFrustum::Translate(const C3Vector& v) {
 // VERIFY: b3982b68 manual
 // OFFSET: 0x00983D20
 WorldCullStatus CFrustum::Cull(const CAaSphere& sphere) {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 p0 = _mm_loadu_ps(&this->planes[0].n.x);
+    __m128 p1 = _mm_loadu_ps(&this->planes[1].n.x);
+    __m128 p2 = _mm_loadu_ps(&this->planes[2].n.x);
+    __m128 p3 = _mm_loadu_ps(&this->planes[3].n.x);
+    _MM_TRANSPOSE4_PS(p0, p1, p2, p3);
+
+    __m128 d03 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(p0, _mm_set1_ps(sphere.c.x)), _mm_mul_ps(p1, _mm_set1_ps(sphere.c.y))),
+        _mm_add_ps(_mm_mul_ps(p2, _mm_set1_ps(sphere.c.z)), p3)
+    );
+    if (_mm_movemask_ps(_mm_cmplt_ps(d03, _mm_set1_ps(-sphere.r))) != 0) {
+        return WorldCull_outside;
+    }
+
+    float limit = -sphere.r;
+    if (this->planes[4].n.x * sphere.c.x + this->planes[4].n.y * sphere.c.y + this->planes[4].n.z * sphere.c.z + this->planes[4].d < limit) {
+        return WorldCull_outside;
+    }
+    if (this->planes[5].n.x * sphere.c.x + this->planes[5].n.y * sphere.c.y + this->planes[5].n.z * sphere.c.z + this->planes[5].d < limit) {
+        return WorldCull_outside;
+    }
+
+    return WorldCull_notOutside;
+#else
     float limit = -sphere.r;
 
     for (uint32_t i = 0; i < NUM_PLANES; i++) {
@@ -125,11 +150,32 @@ WorldCullStatus CFrustum::Cull(const CAaSphere& sphere) {
     }
 
     return WorldCull_notOutside;
+#endif
 }
 
 // VERIFY: 3dfc1f7d manual
 // OFFSET: 0x00983D70
 void CFrustum::Cull(const C3Vector& point, uint8_t& outside) const {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 p0 = _mm_loadu_ps(&this->planes[0].n.x);
+    __m128 p1 = _mm_loadu_ps(&this->planes[1].n.x);
+    __m128 p2 = _mm_loadu_ps(&this->planes[2].n.x);
+    __m128 p3 = _mm_loadu_ps(&this->planes[3].n.x);
+    _MM_TRANSPOSE4_PS(p0, p1, p2, p3);
+
+    __m128 d03 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(p0, _mm_set1_ps(point.x)), _mm_mul_ps(p1, _mm_set1_ps(point.y))),
+        _mm_add_ps(_mm_mul_ps(p2, _mm_set1_ps(point.z)), p3)
+    );
+    uint8_t mask = static_cast<uint8_t>(_mm_movemask_ps(_mm_cmplt_ps(d03, _mm_set1_ps(-0.019444443f))));
+    if (this->planes[4].n.z * point.z + this->planes[4].n.y * point.y + point.x * this->planes[4].n.x + this->planes[4].d < -0.019444443f) {
+        mask |= 1u << 4;
+    }
+    if (this->planes[5].n.z * point.z + this->planes[5].n.y * point.y + point.x * this->planes[5].n.x + this->planes[5].d < -0.019444443f) {
+        mask |= 1u << 5;
+    }
+    outside = mask;
+#else
     outside = 0;
 
     for (uint32_t i = 0; i < NUM_PLANES; i++) {
@@ -139,6 +185,7 @@ void CFrustum::Cull(const C3Vector& point, uint8_t& outside) const {
             outside |= 1 << i;
         }
     }
+#endif
 }
 
 // VERIFY: ccfad69b manual

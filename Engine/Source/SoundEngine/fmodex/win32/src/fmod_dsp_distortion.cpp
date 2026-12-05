@@ -42,10 +42,44 @@ FMOD_DSP_PARAMETERDESC dspdistortion_param[1] =
 };
 
 #ifdef FMOD_SUPPORT_SIMD
+#if defined(PLATFORM_WINDOWS64)
+#include <emmintrin.h>
+
+extern "C" void FMOD_DSP_Distortion_SIMD(float * inbuffer, float * outbuffer, unsigned int length, int inchannels, int outchannels, float k)
+{
+    (void)outchannels;
+    const unsigned int total = length * static_cast<unsigned int>(inchannels);
+    const float kplus1 = k + 1.0f;
+    const __m128 vK      = _mm_set1_ps(k);
+    const __m128 vKplus1 = _mm_set1_ps(kplus1);
+    const __m128 vOne    = _mm_set1_ps(1.0f);
+    const __m128 vAbsMask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+
+    unsigned int blocks = total >> 2;
+    while (blocks--)
+    {
+        __m128 x    = _mm_loadu_ps(inbuffer);
+        __m128 absX = _mm_and_ps(x, vAbsMask);
+        __m128 num  = _mm_mul_ps(x, vKplus1);
+        __m128 den  = _mm_add_ps(_mm_mul_ps(absX, vK), vOne);
+        _mm_storeu_ps(outbuffer, _mm_div_ps(num, den));
+        inbuffer  += 4;
+        outbuffer += 4;
+    }
+
+    unsigned int rem = total & 3;
+    while (rem--)
+    {
+        float x = *inbuffer++;
+        *outbuffer++ = x * kplus1 / (FMOD_FABS(x) * k + 1.0f);
+    }
+}
+#else
 extern "C"
 {
     void FMOD_DSP_Distortion_SIMD(float * inbuffer, float * outbuffer, unsigned int length, int inchannels, int outchannels, float k);
 }
+#endif
 #endif
 
 /*

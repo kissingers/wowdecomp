@@ -14,7 +14,7 @@ void* Blizzard::Memory::Allocate(uint32_t bytes) {
 // VERIFY: 7d7f573d manual
 // OFFSET: 0x0042E3D0
 void* operator new(size_t bytes, uint32_t flags, const char* fileName, int32_t lineNumber) {
-    return SMemAlloc(static_cast<uint32_t>(bytes), fileName, lineNumber, (flags & 1) ? SMEM_FLAG_ZEROMEMORY : 0);
+    return SMemAlloc(bytes, fileName, lineNumber, (flags & 1) ? SMEM_FLAG_ZEROMEMORY : 0);
 }
 
 // VERIFY: 2fffb18b manual

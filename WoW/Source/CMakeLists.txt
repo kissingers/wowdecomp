@@ -29,7 +29,7 @@ target_include_directories(Wow
         ${CMAKE_SOURCE_DIR}
 )
 
-target_link_options(Wow PRIVATE "/INCREMENTAL:NO" "/ENTRY:start" "/MAP" "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
+target_link_options(Wow PRIVATE "/INCREMENTAL:NO" "/ENTRY:start" "/MAP" "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/DEBUG;/OPT:REF;/OPT:ICF>")
 
 target_link_libraries(Wow
     PRIVATE

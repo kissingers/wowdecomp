@@ -1,6 +1,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#include <windows.h>
+#endif
 #include "WoW/Source/ObjectAlloc/ObjectAlloc.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/Storm/Source/SLock.h"
@@ -9,7 +13,11 @@
 static OBJALLOCGLOBALS s_globals;
 
 // STATIC: 0x00B4AFD0
+#if defined(WOWDECOMP_ARCH_64)
+static SRWLOCK s_globalsLock = SRWLOCK_INIT;
+#else
 static SCritSect s_globalsLock;
+#endif
 
 // INLINED
 CObjectHeap::CObjectHeap() {
@@ -57,6 +65,10 @@ CObjectHeapList::CObjectHeapList() {
     this->m_numAllocs = 0;
     this->m_uint80 = 0;
     this->m_freeEmptyHeaps = 1;
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_blockShift = 7;
+    this->m_blockMask = 127;
+#endif
 }
 
 // VERIFY: 1ee37614 manual
@@ -82,7 +94,11 @@ bool CObjectHeap::Allocate(uint32_t objSize, uint32_t count, const char* name) {
 // VERIFY: 763163e1 auto
 // OFFSET: 0x004D2B10
 OBJALLOCGLOBALS* GetObjAllocGlobals() {
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Enter();
+#endif
 
     return &s_globals;
 }
@@ -90,7 +106,11 @@ OBJALLOCGLOBALS* GetObjAllocGlobals() {
 // VERIFY: 3bafdd5f auto
 // OFFSET: 0x004D2B20
 void ReleaseObjAllocGlobals() {
+#if defined(WOWDECOMP_ARCH_64)
+    ReleaseSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Leave();
+#endif
 }
 
 // VERIFY: 7d28d1a5 manual
@@ -215,12 +235,30 @@ int32_t CObjectHeap::New(uint32_t objSize, uint32_t count, uint32_t* index, cons
 // VERIFY: ec42cc99 auto
 // OFFSET: 0x004D2D40
 void* ObjectPtr(uint32_t heapId, uint32_t memHandle) {
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockShared(&s_globalsLock);
+
+    CObjectHeapList& list = s_globals.objects[heapId];
+    uint32_t heapIndex;
+    uint32_t objIndex;
+    if (list.m_blockMask) {
+        heapIndex = memHandle >> list.m_blockShift;
+        objIndex = memHandle & list.m_blockMask;
+    } else {
+        heapIndex = memHandle / list.m_objsPerBlock;
+        objIndex = memHandle % list.m_objsPerBlock;
+    }
+    void* ptr = list.m_heaps[heapIndex].Ptr(objIndex, list.m_objSize, list.m_objsPerBlock);
+
+    ReleaseSRWLockShared(&s_globalsLock);
+#else
     s_globalsLock.Enter();
 
     CObjectHeapList& list = s_globals.objects[heapId];
     void* ptr = list.m_heaps[memHandle / list.m_objsPerBlock].Ptr(memHandle % list.m_objsPerBlock, list.m_objSize, list.m_objsPerBlock);
 
     s_globalsLock.Leave();
+#endif
 
     return ptr;
 }
@@ -228,14 +266,27 @@ void* ObjectPtr(uint32_t heapId, uint32_t memHandle) {
 // VERIFY: 1c705ebd manual
 // OFFSET: 0x004D2F00
 void CObjectHeapList::Delete(uint32_t index) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t heapIndex;
+    uint32_t objIndex;
+    if (this->m_blockMask) {
+        heapIndex = index >> this->m_blockShift;
+        objIndex = index & this->m_blockMask;
+    } else {
+        heapIndex = index / this->m_objsPerBlock;
+        objIndex = index % this->m_objsPerBlock;
+    }
+#else
     uint32_t heapIndex = index / this->m_objsPerBlock;
+    uint32_t objIndex = index % this->m_objsPerBlock;
+#endif
     CObjectHeap& heap = this->m_heaps[heapIndex];
 
     if (heap.m_allocated == this->m_objsPerBlock) {
         this->m_numFullHeaps--;
     }
 
-    heap.Delete(index % this->m_objsPerBlock, this->m_objSize, this->m_objsPerBlock);
+    heap.Delete(objIndex, this->m_objSize, this->m_objsPerBlock);
 
     if (!this->m_freeEmptyHeaps) {
         return;
@@ -253,7 +304,11 @@ void CObjectHeapList::Delete(uint32_t index) {
 // VERIFY: d5d48ee3 manual
 // OFFSET: 0x004D2F90
 static void HeapUse() {
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockShared(&s_globalsLock);
+#else
     s_globalsLock.Enter();
+#endif
 
     uint32_t count = s_globals.objects.Count();
     uint32_t used = 0;
@@ -272,15 +327,25 @@ static void HeapUse() {
 
     DebugLog("%u total object bytes used, %u bytes allocated for heaps\n", used, allocated);
 
+#if defined(WOWDECOMP_ARCH_64)
+    ReleaseSRWLockShared(&s_globalsLock);
+#else
     s_globalsLock.Leave();
+#endif
 }
 
 // VERIFY: 816bb6c5 auto
 // OFFSET: 0x004D3100
 void ObjectFree(uint32_t heapId, uint32_t memHandle) {
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockExclusive(&s_globalsLock);
+    s_globals.objects[heapId].Delete(memHandle);
+    ReleaseSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Enter();
     s_globals.objects[heapId].Delete(memHandle);
     s_globalsLock.Leave();
+#endif
 }
 
 // VERIFY: 862b80b0 manual
@@ -335,6 +400,29 @@ int32_t ObjectAlloc(uint32_t heapId, uint32_t* memHandle, void** objectPtr, bool
     }
 
     *memHandle = 0;
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockExclusive(&s_globalsLock);
+
+    if (heapId >= s_globals.objects.Count()) {
+        ReleaseSRWLockExclusive(&s_globalsLock);
+        SErrSetLastError(STORM_ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    uint32_t handle;
+    void* ptr;
+
+    if (!s_globals.objects[heapId].New(&handle, &ptr, zero)) {
+        ReleaseSRWLockExclusive(&s_globalsLock);
+        return 0;
+    }
+
+    if (objectPtr) {
+        *objectPtr = ptr;
+    }
+
+    ReleaseSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Enter();
 
     if (heapId >= s_globals.objects.Count()) {
@@ -355,6 +443,7 @@ int32_t ObjectAlloc(uint32_t heapId, uint32_t* memHandle, void** objectPtr, bool
     }
 
     s_globalsLock.Leave();
+#endif
     *memHandle = handle;
 
     return 1;
@@ -365,9 +454,15 @@ int32_t ObjectAlloc(uint32_t heapId, uint32_t* memHandle, void** objectPtr, bool
 void ObjectAllocDestroy() {
     HeapUse();
 
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockExclusive(&s_globalsLock);
+    s_globals.objects.Clear();
+    ReleaseSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Enter();
     s_globals.objects.Clear();
     s_globalsLock.Leave();
+#endif
 }
 
 // VERIFY: 739a3bb6 auto
@@ -378,6 +473,27 @@ uint32_t ObjectAllocAddHeap(uint32_t objectSize, uint32_t objectsPerBlock, const
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    AcquireSRWLockExclusive(&s_globalsLock);
+
+    uint32_t heapId = s_globals.objects.Count();
+    CObjectHeapList* list = s_globals.objects.New();
+    list->m_objSize = objectSize;
+    list->m_objsPerBlock = objectsPerBlock;
+    if (objectsPerBlock && (objectsPerBlock & (objectsPerBlock - 1)) == 0) {
+        unsigned long shift = 0;
+        _BitScanForward(&shift, objectsPerBlock);
+        list->m_blockShift = static_cast<uint32_t>(shift);
+        list->m_blockMask = objectsPerBlock - 1;
+    } else {
+        list->m_blockShift = 0;
+        list->m_blockMask = 0;
+    }
+    SStrCopy(list->m_heapName, name, sizeof(list->m_heapName));
+    list->m_freeEmptyHeaps = freeEmptyHeaps;
+
+    ReleaseSRWLockExclusive(&s_globalsLock);
+#else
     s_globalsLock.Enter();
 
     uint32_t heapId = s_globals.objects.Count();
@@ -388,6 +504,7 @@ uint32_t ObjectAllocAddHeap(uint32_t objectSize, uint32_t objectsPerBlock, const
     list->m_freeEmptyHeaps = freeEmptyHeaps;
 
     s_globalsLock.Leave();
+#endif
 
     return heapId;
 }

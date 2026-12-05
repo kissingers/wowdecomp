@@ -634,6 +634,44 @@ int32_t CFrameStrata::FrameOccluded(CSimpleFrame* frame) {
     CRect frameRect = { 0.0f, 0.0f, 0.0f, 0.0f };
     CRect otherRect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
+#if defined(WOWDECOMP_ARCH_64)
+    if (!frame->GetRect(&frameRect) || frameRect.maxY <= frameRect.minY || frameRect.maxX <= frameRect.minX) {
+        return 0;
+    }
+
+    for (uint32_t level = frame->m_level; level < this->m_topLevel; level++) {
+        CFrameStrataNode* node = this->m_levels[level];
+
+        for (CSimpleFrame* other = node->m_frames.Head(); other; other = node->m_frames.Next(other)) {
+            if (other == frame) {
+                continue;
+            }
+
+            if (!other->GetRect(&otherRect)) {
+                continue;
+            }
+
+            if (otherRect.minX >= frameRect.maxX || otherRect.maxX <= frameRect.minX ||
+                otherRect.minY >= frameRect.maxY || otherRect.maxY <= frameRect.minY) {
+                continue;
+            }
+
+            CSimpleFrame* parent = other->m_parent;
+
+            while (parent && parent != frame) {
+                parent = parent->m_parent;
+            }
+
+            if (parent) {
+                continue;
+            }
+
+            return 1;
+        }
+    }
+
+    return 0;
+#else
     for (uint32_t level = frame->m_level; level < this->m_topLevel; level++) {
         CFrameStrataNode* node = this->m_levels[level];
 
@@ -663,6 +701,7 @@ int32_t CFrameStrata::FrameOccluded(CSimpleFrame* frame) {
     }
 
     return 0;
+#endif
 }
 
 // VERIFY: 8e94ced8 manual

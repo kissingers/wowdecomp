@@ -36,7 +36,7 @@ target_include_directories(WowClient
         ${CMAKE_SOURCE_DIR}
 )
 
-target_link_options(WowClient PRIVATE "/INCREMENTAL:NO" "/ENTRY:start" "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
+target_link_options(WowClient PRIVATE "/INCREMENTAL:NO" "/ENTRY:start" "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/DEBUG;/OPT:REF;/OPT:ICF>")
 
 target_link_libraries(WowClient
     PRIVATE

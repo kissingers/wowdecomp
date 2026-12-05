@@ -13,7 +13,18 @@
 #define gnode(t,i)	(&(t)->node[i])
 #define gkey(n)		(&(n)->i_key.nk)
 #define gval(n)		(&(n)->i_val)
+#if defined(WOWDECOMP_ARCH_64)
+static inline Node *gnext (const Node *n) {
+  int off = n->i_key.nk.next;
+  return off ? const_cast<Node *>(n) + off : NULL;
+}
+static inline void setgnext (Node *n, Node *next) {
+  n->i_key.nk.next = next ? cast_int(next - n) : 0;
+}
+#else
 #define gnext(n)	((n)->i_key.nk.next)
+#define setgnext(n,v)	((n)->i_key.nk.next = (v))
+#endif
 
 #define key2tval(n)	(&(n)->i_key.tvk)
 

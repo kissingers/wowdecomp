@@ -222,6 +222,15 @@ inline C3Vector operator*=(C3Vector& v, const C44Matrix& m) {
     v = v * m;
     return v;
 }
+
+inline C3Vector TransformDirection(const C3Vector& v, const C44Matrix& m) {
+    __m128 r = _mm_mul_ps(_mm_set1_ps(v.x), _mm_loadu_ps(&m.a0));
+    r = _mm_add_ps(r, _mm_mul_ps(_mm_set1_ps(v.y), _mm_loadu_ps(&m.b0)));
+    r = _mm_add_ps(r, _mm_mul_ps(_mm_set1_ps(v.z), _mm_loadu_ps(&m.c0)));
+    alignas(16) float tmp[4];
+    _mm_store_ps(tmp, r);
+    return C3Vector(tmp[0], tmp[1], tmp[2]);
+}
 #endif
 
 #endif

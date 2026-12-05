@@ -116,6 +116,25 @@ inline uint32_t DBCacheHashKey(uint64_t key) {
     return static_cast<uint32_t>(key);
 }
 
+#if defined(WOWDECOMP_ARCH_64)
+inline uint32_t DBCacheTableHash(int32_t key) {
+    return static_cast<uint32_t>(key);
+}
+
+inline uint32_t DBCacheTableHash(uint64_t key) {
+    return static_cast<uint32_t>((key ^ (key >> 32)) * 0x9E3779B1u);
+}
+
+inline uint32_t DBCacheTableHash(const CWardenKey& key) {
+    return DBCacheHashKey(key);
+}
+#else
+template <class TKey>
+inline uint32_t DBCacheTableHash(const TKey& key) {
+    return DBCacheHashKey(key);
+}
+#endif
+
 // VERIFY: 8997838f auto
 // OFFSET: [0x00675C80, 0x00675DB0, 0x00675EE0, 0x00676010, 0x00676140, 0x00676270, 0x006763A0, 0x006764D0, 0x00676600, 0x00676730, 0x00676860, 0x00676990, 0x00676AC0, 0x00676BF0, 0x00676D20]
 template <class T, class TKey, class THashKey>
@@ -164,25 +183,31 @@ void DBCache<T, TKey, THashKey>::Load() {
         return;
     }
 
-    uint8_t localBuffer[0x4000];
-    uint8_t* buffer = localBuffer;
-    uint32_t bufferSize = sizeof(localBuffer);
-    uint32_t bytesRead;
+    uint64_t fileSize64 = OsGetFileSize(file);
 
-    OsReadFile(file, buffer, 6 * sizeof(uint32_t), &bytesRead);
-
-    if (bytesRead != 6 * sizeof(uint32_t)) {
+    if (fileSize64 < 6 * sizeof(uint32_t) || fileSize64 > 0x40000000ULL) {
         OsCloseFile(file);
         return;
     }
 
-    CDataStore header(buffer, 6 * sizeof(uint32_t));
+    uint32_t fileSize = static_cast<uint32_t>(fileSize64);
+    uint8_t* fileBuffer = static_cast<uint8_t*>(SMemAlloc(fileSize, __FILE__, __LINE__, 0));
+    uint32_t bytesRead = 0;
+    OsReadFile(file, fileBuffer, fileSize, &bytesRead);
+    OsCloseFile(file);
+
+    if (bytesRead < 6 * sizeof(uint32_t)) {
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
+        return;
+    }
+
+    CDataStore header(fileBuffer, 6 * sizeof(uint32_t));
 
     uint32_t signature;
     header.Get(signature);
 
     if (signature != this->m_signature) {
-        OsCloseFile(file);
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
         return;
     }
 
@@ -190,7 +215,7 @@ void DBCache<T, TKey, THashKey>::Load() {
     header.Get(build);
 
     if (build != GAME_BUILD) {
-        OsCloseFile(file);
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
         return;
     }
 
@@ -198,7 +223,7 @@ void DBCache<T, TKey, THashKey>::Load() {
     header.Get(locale);
 
     if (locale != SFile::s_locale) {
-        OsCloseFile(file);
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
         return;
     }
 
@@ -206,7 +231,7 @@ void DBCache<T, TKey, THashKey>::Load() {
     header.Get(recordSize);
 
     if (recordSize != sizeof(T)) {
-        OsCloseFile(file);
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
         return;
     }
 
@@ -214,7 +239,7 @@ void DBCache<T, TKey, THashKey>::Load() {
     header.Get(cacheVersion);
 
     if (cacheVersion != T::s_cacheVersion) {
-        OsCloseFile(file);
+        SMemFree(fileBuffer, __FILE__, __LINE__, 0);
         return;
     }
 
@@ -223,11 +248,13 @@ void DBCache<T, TKey, THashKey>::Load() {
     this->m_version = version;
 
     bool corrupt = false;
-    OsReadFile(file, buffer, sizeof(TKey) + sizeof(uint32_t), &bytesRead);
+    uint32_t offset = 6 * sizeof(uint32_t);
+    const uint32_t entryHdrSize = static_cast<uint32_t>(sizeof(TKey) + sizeof(uint32_t));
 
-    if (bytesRead == sizeof(TKey) + sizeof(uint32_t)) {
+    if (offset + entryHdrSize <= bytesRead) {
         while (true) {
-            CDataStore entryHeader(buffer, sizeof(TKey) + sizeof(uint32_t));
+            CDataStore entryHeader(fileBuffer + offset, entryHdrSize);
+            offset += entryHdrSize;
 
             TKey key;
             DBCacheReadKey(entryHeader, key);
@@ -239,28 +266,18 @@ void DBCache<T, TKey, THashKey>::Load() {
                 break;
             }
 
-            if (size > bufferSize) {
-                if (bufferSize > sizeof(localBuffer)) {
-                    SMemFree(buffer, __FILE__, __LINE__, 0);
-                }
-
-                bufferSize = size;
-                buffer = static_cast<uint8_t*>(SMemAlloc(size, __FILE__, __LINE__, 0));
-            }
-
-            OsReadFile(file, buffer, size, &bytesRead);
-
-            if (bytesRead != size) {
+            if (size > bytesRead - offset) {
                 corrupt = true;
                 break;
             }
 
-            CDataStore data(buffer, size);
+            CDataStore data(fileBuffer + offset, size);
+            offset += size;
 
-            DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+            DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
             if (!hash) {
-                hash = this->m_entries.New(DBCacheHashKey(key), key, 0, 0);
+                hash = this->m_entries.New(DBCacheTableHash(key), key, 0, 0);
             }
 
             hash->m_record.Unpack(&data);
@@ -268,9 +285,7 @@ void DBCache<T, TKey, THashKey>::Load() {
             hash->m_id = key;
             this->ItemAdded(&hash->m_record);
 
-            OsReadFile(file, buffer, sizeof(TKey) + sizeof(uint32_t), &bytesRead);
-
-            if (bytesRead != sizeof(TKey) + sizeof(uint32_t)) {
+            if (offset + entryHdrSize > bytesRead) {
                 corrupt = true;
                 break;
             }
@@ -279,11 +294,7 @@ void DBCache<T, TKey, THashKey>::Load() {
         corrupt = true;
     }
 
-    if (bufferSize > sizeof(localBuffer)) {
-        SMemFree(buffer, __FILE__, __LINE__, 0);
-    }
-
-    OsCloseFile(file);
+    SMemFree(fileBuffer, __FILE__, __LINE__, 0);
 
     if (corrupt) {
         this->Clear();
@@ -298,11 +309,11 @@ T* DBCache<T, TKey, THashKey>::GetRecord(TKey key, const WOWGUID& guid, void (*c
         return nullptr;
     }
 
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
         if (callback) {
-            hash = this->m_entries.New(DBCacheHashKey(key), key, 0, 0);
+            hash = this->m_entries.New(DBCacheTableHash(key), key, 0, 0);
             hash->m_id = key;
 
             DBCACHECALLBACK* node = hash->m_callbacks.NewNode(2, 0, 0);
@@ -346,7 +357,7 @@ T* DBCache<T, TKey, THashKey>::GetRecord(TKey key, const WOWGUID& guid, void (*c
 // OFFSET: [0x00679E10<CreatureStats_C, int, HASHKEY_INT>, 0x0067A0F0<ItemStats_C, int, HASHKEY_INT>, 0x0067A3A0<NameCache, unsigned __int64, CHashKeyGUID>, 0x0067A570<GuildStats_C, int, HASHKEY_INT>, 0x0067A8C0<PetNameCache, int, HASHKEY_INT>, 0x00679F00<GameObjectStats_C, int, HASHKEY_INT>]
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::CancelCallback(TKey key, void (*callback)(int32_t id, const WOWGUID& guid, void* param, bool success), void* param) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
         return;
@@ -437,6 +448,26 @@ void DBCache<T, TKey, THashKey>::Save() {
     void* data;
     uint32_t written;
 
+    uint8_t writeBuf[0x10000];
+    uint32_t writePos = 0;
+    auto flushBuf = [&]() {
+        if (writePos) {
+            OsWriteFile(file, writeBuf, writePos, &written);
+            writePos = 0;
+        }
+    };
+    auto writeBuffered = [&](const void* src, uint32_t bytes) {
+        if (bytes > sizeof(writeBuf) - writePos) {
+            flushBuf();
+            if (bytes >= sizeof(writeBuf)) {
+                OsWriteFile(file, src, bytes, &written);
+                return;
+            }
+        }
+        memcpy(writeBuf + writePos, src, bytes);
+        writePos += bytes;
+    };
+
     CDataStore header;
     header.Put(this->m_signature);
     header.Put(static_cast<uint32_t>(GAME_BUILD));
@@ -446,7 +477,7 @@ void DBCache<T, TKey, THashKey>::Save() {
     header.Put(this->m_version);
     header.Finalize();
     header.GetDataInSitu(data, header.m_size);
-    OsWriteFile(file, data, header.m_size, &written);
+    writeBuffered(data, header.m_size);
 
     CDataStore entry;
 
@@ -463,13 +494,14 @@ void DBCache<T, TKey, THashKey>::Save() {
         entry.Set(sizePos, static_cast<uint32_t>(entry.m_size - sizeof(TKey) - sizeof(uint32_t)));
         entry.Finalize();
         entry.GetDataInSitu(data, entry.m_size);
-        OsWriteFile(file, data, entry.m_size, &written);
+        writeBuffered(data, entry.m_size);
     }
 
     TKey nullKey = TKey();
     uint32_t nullSize = 0;
-    OsWriteFile(file, &nullKey, sizeof(nullKey), &written);
-    OsWriteFile(file, &nullSize, sizeof(nullSize), &written);
+    writeBuffered(&nullKey, sizeof(nullKey));
+    writeBuffered(&nullSize, sizeof(nullSize));
+    flushBuf();
     OsCloseFile(file);
 }
 
@@ -526,7 +558,7 @@ void DBCache<T, TKey, THashKey>::AddItems(CDataStore* msg, bool single) {
 
         TKey key = id;
 
-        DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+        DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
         if (denied) {
             if (hash) {
@@ -543,7 +575,7 @@ void DBCache<T, TKey, THashKey>::AddItems(CDataStore* msg, bool single) {
             }
         } else {
             if (!hash) {
-                hash = this->m_entries.New(DBCacheHashKey(key), key, 0, 0);
+                hash = this->m_entries.New(DBCacheTableHash(key), key, 0, 0);
             }
 
             hash->m_dispatching = true;
@@ -572,10 +604,10 @@ void DBCache<T, TKey, THashKey>::AddItems(CDataStore* msg, bool single) {
 // OFFSET: [0x0067DAD0<GuildStats_C, int, HASHKEY_INT>, 0x0067E030<QuestCache, int, HASHKEY_INT>, 0x0067EBD0<PetNameCache, int, HASHKEY_INT>, 0x0067F110<CGPetition, int, HASHKEY_INT>, 0x0067F680<ItemTextCache_C, unsigned __int64, CHashKeyGUID>, 0x00680310<ArenaTeamCache, int, HASHKEY_INT>, 0x00680870<DanceCache, int, HASHKEY_INT>, 0x0067FC90]
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::AddItem(T* item, TKey key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
-        hash = this->m_entries.New(DBCacheHashKey(key), key, 0, 0);
+        hash = this->m_entries.New(DBCacheTableHash(key), key, 0, 0);
     }
 
     hash->m_dispatching = true;
@@ -602,7 +634,7 @@ void DBCache<T, TKey, THashKey>::AddItem(T* item, TKey key) {
 // OFFSET: [0x0067A070, 0x0067A1E0<NPCText, int, HASHKEY_INT>, 0x0067A2D0<NameCache, unsigned __int64, CHashKeyGUID>, 0x0067A4F0<GuildStats_C, int, HASHKEY_INT>, 0x0067A660<QuestCache, int, HASHKEY_INT>, 0x0067A750, 0x0067A840<PetNameCache, int, HASHKEY_INT>, 0x0067A9B0<CGPetition, int, HASHKEY_INT>, 0x0067AAA0<ItemTextCache_C, unsigned __int64, CHashKeyGUID>, 0x0067ABB0<WardenCachedModule, CWardenKey, CWardenKey>, 0x0067AD70<ArenaTeamCache, int, HASHKEY_INT>, 0x0067AE60<DanceCache, int, HASHKEY_INT>, 0x00679D90, 0x00679F80]
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::DenyItem(TKey key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
         return;
@@ -624,7 +656,7 @@ void DBCache<T, TKey, THashKey>::DenyItem(TKey key) {
 // OFFSET: [0x0067A170, 0x0067A260<NPCText, int, HASHKEY_INT>, 0x0067A5F0<GuildStats_C, int, HASHKEY_INT>, 0x0067A6E0<QuestCache, int, HASHKEY_INT>, 0x0067A7D0, 0x0067A940, 0x0067AA30<CGPetition, int, HASHKEY_INT>, 0x0067AB30<ItemTextCache_C, unsigned __int64, CHashKeyGUID>, 0x0067ACA0<WardenCachedModule, CWardenKey, CWardenKey>, 0x0067ADF0<ArenaTeamCache, int, HASHKEY_INT>, 0x0067AEE0<DanceCache, int, HASHKEY_INT>, 0x00679E90, 0x0067A000]
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::Invalidate(TKey key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
         return;
@@ -654,7 +686,7 @@ void DBCache<T, TKey, THashKey>::InvalidateIntKey(int32_t key) {
 // OFFSET: 0x0067A360
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::RetryItem(TKey key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (hash) {
         this->m_pending.LinkToTail(hash);
@@ -665,7 +697,7 @@ void DBCache<T, TKey, THashKey>::RetryItem(TKey key) {
 // OFFSET: 0x0067A4C0
 template <class T, class TKey, class THashKey>
 void DBCache<T, TKey, THashKey>::SetTemporary(TKey key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (hash) {
         hash->m_noSave = true;

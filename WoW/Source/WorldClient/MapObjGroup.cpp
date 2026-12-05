@@ -1633,7 +1633,7 @@ void CMapObjGroup::VectorIntersectLiquidDX(const C3Vector& start, const C3Vector
         frac = start.x - static_cast<float>(x);
     }
 
-    float slope = (end.y - start.y) / fabs(end.x - start.x);
+    float slope = (end.y - start.y) / fabsf(end.x - start.x);
     float startY = start.y - frac * slope;
     float offset = 0.0f;
     int32_t endX = CMath::fint_(end.x - 0.5f) + step;
@@ -1681,7 +1681,7 @@ void CMapObjGroup::VectorIntersectLiquidDY(const C3Vector& start, const C3Vector
         frac = start.y - static_cast<float>(y);
     }
 
-    float slope = (end.x - start.x) / fabs(end.y - start.y);
+    float slope = (end.x - start.x) / fabsf(end.y - start.y);
     float startX = start.x - frac * slope;
     float offset = 0.0f;
     int32_t endY = CMath::fint_(end.y - 0.5f) + step;
@@ -1729,7 +1729,7 @@ bool CMapObjGroup::VectorIntersectLiquidTiles(const C3Segment& seg, float* t, ui
     float dx = seg.t.x - seg.b.x;
     float dy = seg.t.y - seg.b.y;
     float dz = seg.t.z - seg.b.z;
-    float invLength = 1.0f / sqrt(dx * dx + dz * dz + dy * dy);
+    float invLength = 1.0f / sqrtf(dx * dx + dz * dz + dy * dy);
 
     C3Ray ray;
     ray.origin = seg.b;
@@ -1845,7 +1845,7 @@ bool CMapObjGroup::VectorIntersectLiquid(const C3Segment& seg, float* t, uint32_
     float lengthSq = dir.z * dir.z + dir.y * dir.y + dir.x * dir.x;
 
     if (lengthSq > 2.3841858e-7f) {
-        float invLength = 1.0f / sqrt(lengthSq);
+        float invLength = 1.0f / sqrtf(lengthSq);
         dir.x *= invLength;
         dir.y *= invLength;
         dir.z *= invLength;
@@ -1887,13 +1887,13 @@ bool CMapObjGroup::VectorIntersectLiquid(const C3Segment& seg, float* t, uint32_
     end.z = OO_COORD_TO_SUBCHUNK * end.z;
 
     float deltaX = end.x - start.x;
-    float deltaY = fabs(end.y - start.y);
+    float deltaY = fabsf(end.y - start.y);
 
     if (deltaY < 2.3841858e-7f) {
         this->VectorIntersectLiquidSX(start, end, &tileCount, tiles, sizeof(tiles));
-    } else if (fabs(deltaX) < 2.3841858e-7f) {
+    } else if (fabsf(deltaX) < 2.3841858e-7f) {
         this->VectorIntersectLiquidSY(start, end, &tileCount, tiles, sizeof(tiles));
-    } else if (deltaY >= fabs(deltaX)) {
+    } else if (deltaY >= fabsf(deltaX)) {
         this->VectorIntersectLiquidDY(start, end, &tileCount, tiles, sizeof(tiles));
     } else {
         this->VectorIntersectLiquidDX(start, end, &tileCount, tiles, sizeof(tiles));

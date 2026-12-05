@@ -3,7 +3,11 @@
 #include "Engine/Source/Storm/H/storm.h"
 
 // STATIC: 0x00A47FBC
+#if defined(WOWDECOMP_ARCH_64)
+static const uint32_t s_blocksizes[] = { 16, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 256, 384, 512 };
+#else
 static const uint32_t s_blocksizes[] = { 16, 24, 32, 40, 64, 80, 128, 160, 256 };
+#endif
 
 // VERIFY: a5f551b2 manual
 // OFFSET: 0x00855570
@@ -31,11 +35,22 @@ MemChunk::~MemChunk() {
 
 // INLINED
 MemPool::MemPool() {
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_free = nullptr;
+    this->m_chunkSize = 0;
+    this->m_blockSize = 0;
+    this->m_numBlocks = 0;
+#endif
 }
 
 // VERIFY: 403cd95b auto
 // OFFSET: 0x00855670
 int32_t MemPool::MemFree(void* ptr) {
+#if defined(WOWDECOMP_ARCH_64)
+    *static_cast<void**>(ptr) = this->m_free;
+    this->m_free = ptr;
+    return 1;
+#else
     for (uint32_t i = 0; i < this->m_chunks.Count(); i++) {
         MemChunk* chunk = this->m_chunks[i];
 
@@ -48,6 +63,7 @@ int32_t MemPool::MemFree(void* ptr) {
     }
 
     return 0;
+#endif
 }
 
 // VERIFY: d5bd1438 manual
@@ -92,6 +108,26 @@ void luaM_freePool(void* ud) {
 // VERIFY: 48e99a2f manual
 // OFFSET: 0x00855820
 void* MemPool::MemAlloc() {
+#if defined(WOWDECOMP_ARCH_64)
+    void* block = this->m_free;
+    if (block) {
+        this->m_free = *static_cast<void**>(block);
+        return block;
+    }
+
+    uint32_t count = this->m_chunks.Count();
+    this->m_chunks.SetCount(count + 1);
+    MemChunk* chunk = new (__FILE__, __LINE__) MemChunk(this->m_blockSize, this->m_chunkSize);
+    this->m_chunks[count] = chunk;
+
+    block = chunk->m_free;
+    if (block) {
+        this->m_free = *static_cast<void**>(block);
+        chunk->m_free = nullptr;
+    }
+
+    return block;
+#else
     uint32_t count = this->m_chunks.Count();
 
     for (uint32_t i = 0; i < count; i++) {
@@ -118,12 +154,30 @@ void* MemPool::MemAlloc() {
     }
 
     return block;
+#endif
 }
 
 // VERIFY: f201d154 manual
 // OFFSET: 0x008558E0
 void* luaM_reallocPool(void* ud, void* ptr, size_t osize, size_t nsize) {
     MemPool** pools = static_cast<MemPool**>(ud);
+#if defined(WOWDECOMP_ARCH_64)
+    auto findPoolIndex = [](size_t sz) -> int32_t {
+        if (sz > 512) {
+            return -1;
+        }
+        // Lookup pool index for (sz + 7) >> 3 in 0..64 matching s_blocksizes[].
+        static constexpr int8_t kPoolLut[65] = {
+             0,  0,  0,  1,  2,  3,  4,  5,  5,  6,  6,  7,  7,  8,  8,  8,
+             8,  9,  9,  9,  9, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 11,
+            11, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12,
+            12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
+            13
+        };
+        return kPoolLut[(sz + 7) >> 3];
+    };
+    int32_t oldpool = ptr ? findPoolIndex(osize) : -1;
+#else
     int32_t oldpool = -1;
     int32_t newpool = -1;
 
@@ -135,6 +189,7 @@ void* luaM_reallocPool(void* ud, void* ptr, size_t osize, size_t nsize) {
             }
         }
     }
+#endif
 
     if (!nsize) {
         if (ptr) {
@@ -149,12 +204,16 @@ void* luaM_reallocPool(void* ud, void* ptr, size_t osize, size_t nsize) {
         return nullptr;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    int32_t newpool = findPoolIndex(nsize);
+#else
     for (int32_t i = 0; i < static_cast<int32_t>(sizeof(s_blocksizes) / sizeof(s_blocksizes[0])); i++) {
         if (nsize <= s_blocksizes[i]) {
             newpool = i;
             break;
         }
     }
+#endif
 
     if (oldpool == newpool) {
         if (oldpool < 0) {

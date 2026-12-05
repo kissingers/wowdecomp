@@ -131,6 +131,9 @@ struct lua_State {
   unsigned short nCcalls;  /* number of nested C calls */
   lu_byte hookmask;
   lu_byte allowhook;
+#if defined(WOWDECOMP_ARCH_64)
+  int externalabort;
+#endif
   int basehookcount;
   int hookcount;
   lua_Hook hook;
@@ -140,7 +143,9 @@ struct lua_State {
   GCObject *gclist;
   struct lua_longjmp *errorJmp;  /* current error recover point */
   ptrdiff_t errfunc;  /* current error handling function (stack index) */
+#if !defined(WOWDECOMP_ARCH_64)
   int externalabort;
+#endif
 };
 
 

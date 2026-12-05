@@ -24,6 +24,16 @@
 void FMOD_Resampler_NoInterp(float *out, int outlength, void *src, FMOD_SOUND_FORMAT srcformat, FMOD_UINT64P *position, FMOD_SINT64P *speed, int channels)
 {
     float scale = 1.0f;
+#if defined(PLATFORM_WINDOWS64)
+    FMOD_UINT64P pos;
+    pos.mValue = position->mValue;
+    const FMOD_UINT64 spd = static_cast<FMOD_UINT64>(speed->mValue);
+    FMOD_UINT64P * const origPosPtr = position;
+    position = &pos;
+    FMOD_SINT64P spdLocal;
+    spdLocal.mValue = static_cast<FMOD_SINT64>(spd);
+    speed = &spdLocal;
+#endif
     
     switch (srcformat)
     {
@@ -336,6 +346,9 @@ void FMOD_Resampler_NoInterp(float *out, int outlength, void *src, FMOD_SOUND_FO
             break;
         }
     };
+#if defined(PLATFORM_WINDOWS64)
+    origPosPtr->mValue = pos.mValue;
+#endif
 }
 
 

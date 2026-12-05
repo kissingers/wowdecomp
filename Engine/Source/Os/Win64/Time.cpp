@@ -18,9 +18,9 @@ int32_t OsGetTimeZone() {
 
 // OFFSET: 0x0086D490
 void OsGetTimeStamp(char* buffer, uint32_t size) {
-    __time32_t now;
-    _time32(&now);
-    strftime(buffer, size, "%m%d%y_%H%M%S", _localtime32(&now));
+    __time64_t now;
+    _time64(&now);
+    strftime(buffer, size, "%m%d%y_%H%M%S", _localtime64(&now));
 }
 
 #endif

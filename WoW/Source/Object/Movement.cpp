@@ -5347,7 +5347,7 @@ void CMovement_C::ExecuteMovement(uint32_t time, uint32_t lastTime) {
 done:
     this->m_unit->OnMoveUpdate(time, 0, 0);
 
-    if (std::isnan(static_cast<double>(this->m_position.x)) || std::isnan(static_cast<double>(this->m_position.y)) || std::isnan(static_cast<double>(this->m_position.z))) {
+    if (std::isnan(this->m_position.x) || std::isnan(this->m_position.y) || std::isnan(this->m_position.z)) {
         ConsolePrintf("Mover at invalid position");
     }
 
@@ -5439,6 +5439,69 @@ int32_t CMovement_C::ForceSetTransportInt(WOWGUID transport, uint8_t seat, int32
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    auto isVehicleOrTransport = [](uint64_t rawGuid) -> bool {
+        return (rawGuid & 0xF0F0000000000000ULL) == 0xF050000000000000ULL
+            || (!(rawGuid & 0xF000000000000000ULL) && (rawGuid & 0xF07FFFFFFFFFFFFFULL) != 0);
+    };
+
+    if (isVehicleOrTransport(this->m_transportGuid.m_guid) || isVehicleOrTransport(transport.m_guid)) {
+        this->m_unit->VehiclePassengerOnUpdateTransport(transport, seat, 0);
+    }
+
+    this->m_transportSeat = seat;
+
+    if (transport == this->m_transportGuid) {
+        return 1;
+    }
+
+    C44Matrix transportMatrix(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+
+    if (this->m_transportGuid) {
+        float facing = this->RemoveFromTransport(&transportMatrix);
+
+        if (this->m_unit->GetObjectModel()) {
+            CM2Model* model = this->m_unit->GetObjectModel();
+
+            if (model->m_fFlags & 0x1) {
+                model->ChangeFrameOfReference(nullptr);
+            }
+        }
+
+        this->m_unit->RotateFacing(facing);
+        this->m_unit->TrackingMakeRelativeTo(&transportMatrix, facing);
+
+        if (isVehicleOrTransport(this->m_transportGuid.m_guid)) {
+            CGUnit_C* vehicle = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(this->m_transportGuid, TYPE_UNIT, __FILE__, __LINE__));
+
+            if (vehicle && vehicle->m_vehicle) {
+                vehicle->m_vehicle->UpdateFreeSeatMask();
+            }
+        } else {
+            this->FixupQueuedSetFacingEvents(facing);
+        }
+    }
+
+    if (transport) {
+        C44Matrix inverse;
+        float facing = this->AddToTransport(transport, &inverse, &transportMatrix);
+
+        if (this->m_unit->GetObjectModel()) {
+            CM2Model* model = this->m_unit->GetObjectModel();
+
+            if (model->m_fFlags & 0x1) {
+                model->m_frameOfReferenceMatrix = transportMatrix;
+                model->ChangeFrameOfReference(&model->m_frameOfReferenceMatrix);
+            }
+        }
+
+        this->m_unit->RotateFacing(facing);
+        this->m_unit->TrackingMakeRelativeTo(&inverse, facing);
+
+        if (!isVehicleOrTransport(transport.m_guid)) {
+            this->FixupQueuedSetFacingEvents(facing);
+        }
+#else
     uint32_t oldHigh = static_cast<uint32_t>(this->m_transportGuid.m_guid >> 32);
     uint32_t newHigh = static_cast<uint32_t>(transport.m_guid >> 32);
 
@@ -5500,6 +5563,7 @@ int32_t CMovement_C::ForceSetTransportInt(WOWGUID transport, uint8_t seat, int32
         if ((newHigh & 0xF0F00000) != 0xF0500000 && ((newHigh & 0xF0000000) || !((newHigh & 0xF07FFFFF) | static_cast<uint32_t>(transport.m_guid)))) {
             this->FixupQueuedSetFacingEvents(facing);
         }
+#endif
 
         if (this->m_flags & MOVEMENTFLAG_SWIMMING) {
             this->StopSwim();

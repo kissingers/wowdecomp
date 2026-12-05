@@ -118,11 +118,65 @@ void MippedImgSet(uint32_t format, uint32_t width, uint32_t height, MipBits* ima
     }
 }
 
+#ifdef WOWDECOMP_ARCH_64
+#include <array>
+
+static constexpr std::array<uint64_t, 1021> BuildAlphaRecip1020() {
+    std::array<uint64_t, 1021> table{};
+    table[0] = 0;
+    for (uint32_t d = 1; d <= 1020; d++) {
+        table[d] = ((1ULL << 32) / d) + (d > 1 ? 1ULL : 0ULL);
+    }
+    return table;
+}
+#endif
+
 // VERIFY: aa44b82f manual
 // OFFSET: 0x006AB860
 void FullShrink(C4Pixel* dest, uint32_t destWidth, uint32_t destHeight, C4Pixel* source, uint32_t sourceWidth, uint32_t sourceHeight) {
     uint32_t xRatio = sourceWidth / destWidth;
     uint32_t yRatio = sourceHeight / destHeight;
+
+#ifdef WOWDECOMP_ARCH_64
+    if (xRatio == 2 && yRatio == 2) {
+        static constexpr auto kRecip = BuildAlphaRecip1020();
+        const C4Pixel* row0 = source;
+        const C4Pixel* row1 = source + sourceWidth;
+
+        for (uint32_t y = 0; y < destHeight; y++) {
+            for (uint32_t x = 0; x < destWidth; x++) {
+                const C4Pixel p0 = row0[x * 2];
+                const C4Pixel p1 = row0[x * 2 + 1];
+                const C4Pixel p2 = row1[x * 2];
+                const C4Pixel p3 = row1[x * 2 + 1];
+
+                const uint32_t alpha = p0.m_a + p1.m_a + p2.m_a + p3.m_a;
+                C4Pixel result;
+
+                if (alpha) {
+                    const uint64_t recip = kRecip[alpha];
+                    const uint32_t wR = p0.m_a * p0.m_r + p1.m_a * p1.m_r + p2.m_a * p2.m_r + p3.m_a * p3.m_r;
+                    const uint32_t wG = p0.m_a * p0.m_g + p1.m_a * p1.m_g + p2.m_a * p2.m_g + p3.m_a * p3.m_g;
+                    const uint32_t wB = p0.m_a * p0.m_b + p1.m_a * p1.m_b + p2.m_a * p2.m_b + p3.m_a * p3.m_b;
+                    result.m_r = static_cast<uint8_t>((static_cast<uint64_t>(wR) * recip) >> 32);
+                    result.m_g = static_cast<uint8_t>((static_cast<uint64_t>(wG) * recip) >> 32);
+                    result.m_b = static_cast<uint8_t>((static_cast<uint64_t>(wB) * recip) >> 32);
+                } else {
+                    result.m_r = static_cast<uint8_t>((p0.m_r + p1.m_r + p2.m_r + p3.m_r) >> 2);
+                    result.m_g = static_cast<uint8_t>((p0.m_g + p1.m_g + p2.m_g + p3.m_g) >> 2);
+                    result.m_b = static_cast<uint8_t>((p0.m_b + p1.m_b + p2.m_b + p3.m_b) >> 2);
+                }
+
+                result.m_a = static_cast<uint8_t>(alpha >> 2);
+                *dest++ = result;
+            }
+
+            row0 += sourceWidth * 2;
+            row1 += sourceWidth * 2;
+        }
+        return;
+    }
+#endif
 
     for (uint32_t y = 0; y < destHeight; y++) {
         for (uint32_t x = 0; x < destWidth; x++) {

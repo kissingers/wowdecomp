@@ -5,7 +5,7 @@
 
 // OFFSET: 0x004283A0
 void Blizzard::Lock::MutexCreate(Mutex& mutex) {
-    InitializeCriticalSection(&mutex);
+    InitializeCriticalSectionEx(&mutex, 4000, CRITICAL_SECTION_NO_DEBUG_INFO);
 }
 
 // OFFSET: 0x004283B0

@@ -28,7 +28,12 @@ class CStringMemory : public TSGrowableArray<void*> {
 
 class CStringManager {
     public:
+#if defined(WOWDECOMP_ARCH_64)
+    static constexpr uint32_t BUCKET_COUNT = 4096;
+    char* m_buckets[BUCKET_COUNT];
+#else
     /* 0000 */ char* m_buckets[521];
+#endif
     /* 0824 */ CStringMemory m_memory;
 
     static CStringManager* s_stringManager;

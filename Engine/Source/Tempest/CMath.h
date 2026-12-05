@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#ifdef WOWDECOMP_ARCH_64
+#include <emmintrin.h>
+#endif
 
 static const float PI = 3.1415927f;
 static const float TWO_PI = 6.2831855f;
@@ -73,7 +76,11 @@ inline float CMath::cos_(float x) {
 
 // INLINED
 inline int32_t CMath::fint_(float f) {
+#ifdef WOWDECOMP_ARCH_64
+    return _mm_cvtss_si32(_mm_set_ss(f));
+#else
     return static_cast<int32_t>(lrintf(f));
+#endif
 }
 
 // INLINED

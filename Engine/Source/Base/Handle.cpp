@@ -19,7 +19,11 @@ const char* CHandleObject::GetObjectName() {
 // VERIFY: baa00fb6 auto
 // OFFSET: 0x0047BF20
 int32_t HandleCompare(HOBJECT a, HOBJECT b) {
+#if defined(WOWDECOMP_ARCH_64)
+    return (a > b) - (a < b);
+#else
     return static_cast<int32_t>(a - b);
+#endif
 }
 
 // VERIFY: 436d38d9 manual

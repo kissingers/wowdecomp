@@ -62,7 +62,11 @@ void IOAlignUnit::AllocateBuffer() {
     }
 
     uint32_t count = this->m_blockCount;
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_buffer = SMemAlloc(count * this->m_blockSize + this->m_bufferAlign - 1, __FILE__, __LINE__, 0);
+#else
     this->m_buffer = SMemAlloc(count * this->m_blockSize + this->m_bufferAlign - 1, __FILE__, __LINE__, SMEM_FLAG_ZEROMEMORY);
+#endif
     this->m_alignedBuffer = reinterpret_cast<uint8_t*>(~static_cast<uintptr_t>(this->m_bufferAlign - 1) & (reinterpret_cast<uintptr_t>(this->m_buffer) + this->m_bufferAlign - 1));
 
     for (uint32_t i = 0; i < count; i++) {
@@ -223,7 +227,15 @@ bool IOAlignUnit::Read(void* buffer, int64_t offset, uint32_t count, uint32_t* b
     count = std::min(count, static_cast<uint32_t>(this->m_size - offset));
 
     uint8_t* dst = static_cast<uint8_t*>(buffer);
+#if defined(WOWDECOMP_ARCH_64)
+    const bool pow2 = (this->m_blockSize & (this->m_blockSize - 1)) == 0;
+    const uint64_t blockMask = static_cast<uint64_t>(this->m_blockSize - 1);
+    int64_t position = pow2
+        ? (this->m_base + ((offset - this->m_base) & ~static_cast<int64_t>(blockMask)))
+        : (this->m_base + (offset - this->m_base) / this->m_blockSize * this->m_blockSize);
+#else
     int64_t position = this->m_base + (offset - this->m_base) / this->m_blockSize * this->m_blockSize;
+#endif
     uint32_t remaining = count;
 
     if (position != offset) {
@@ -242,7 +254,13 @@ bool IOAlignUnit::Read(void* buffer, int64_t offset, uint32_t count, uint32_t* b
     }
 
     if (!(this->m_exactSize && this->m_largeTransfers && position + remaining == this->m_size) && remaining >= this->m_blockSize) {
+#if defined(WOWDECOMP_ARCH_64)
+        uint32_t whole = pow2
+            ? (remaining & ~static_cast<uint32_t>(blockMask))
+            : (remaining / this->m_blockSize * this->m_blockSize);
+#else
         uint32_t whole = remaining / this->m_blockSize * this->m_blockSize;
+#endif
         uint32_t chunk = this->m_largeTransfers ? whole : this->m_blockSize;
         int32_t blockCount = this->m_blockCount;
 

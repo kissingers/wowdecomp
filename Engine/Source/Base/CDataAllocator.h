@@ -10,6 +10,9 @@ class CDataAllocator {
     public:
     struct Block {
         /* 0000 */ Block* m_next;
+#if defined(WOWDECOMP_ARCH_64)
+        uintptr_t m_pad;
+#endif
     };
 
     struct Data {

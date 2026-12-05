@@ -17,6 +17,9 @@ class OsTimeManager {
     /* 000C */ uint32_t m_timingTestError;
     /* 0010 */ int64_t m_performanceFrequency;
     /* 0018 */ double m_timeBegin;
+#if defined(WOWDECOMP_ARCH_64)
+    int64_t m_qpcOrigin;
+#endif
 
     OsTimeManager(OsTimeManager::TimingMethod method);
     OsTimeManager::TimingMethod Calibrate();

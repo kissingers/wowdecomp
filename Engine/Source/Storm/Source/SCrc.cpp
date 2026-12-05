@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include "Engine/Source/Storm/H/storm.h"
 
 // STATIC: 0x00ADE9A8
@@ -38,6 +39,30 @@ static const uint32_t s_crcTable[256] = {
     0xB3667A2E, 0xC4614AB8, 0x5D681B02, 0x2A6F2B94, 0xB40BBE37, 0xC30C8EA1, 0x5A05DF1B, 0x2D02EF8D,
 };
 
+#if defined(WOWDECOMP_ARCH_64)
+struct SCRC8Table {
+    uint32_t t[8][256];
+};
+
+static const SCRC8Table s_crcTable8 = []() constexpr {
+    SCRC8Table tbl{};
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; k++) {
+            c = (c & 1) ? ((c >> 1) ^ 0xEDB88320u) : (c >> 1);
+        }
+        tbl.t[0][i] = c;
+    }
+    for (int s = 1; s < 8; s++) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = tbl.t[s - 1][i];
+            tbl.t[s][i] = tbl.t[0][c & 0xFFu] ^ (c >> 8);
+        }
+    }
+    return tbl;
+}();
+#endif
+
 // VERIFY: d50433f4 manual
 // OFFSET: 0x00779BA0
 uint32_t SCrcBuffer(const void* buffer, uint32_t length, uint32_t* crc, uint32_t flags) {
@@ -53,8 +78,29 @@ uint32_t SCrcBuffer(const void* buffer, uint32_t length, uint32_t* crc, uint32_t
 
     if (flags & SCRC_PROCESS) {
         const uint8_t* data = static_cast<const uint8_t*>(buffer);
+        uint32_t remaining = length;
 
-        for (uint32_t i = length; i; i--) {
+#if defined(WOWDECOMP_ARCH_64)
+        while (remaining >= 8) {
+            uint32_t lo;
+            uint32_t hi;
+            memcpy(&lo, data, 4);
+            memcpy(&hi, data + 4, 4);
+            lo ^= result;
+            result = s_crcTable8.t[7][lo & 0xFFu]
+                   ^ s_crcTable8.t[6][(lo >> 8) & 0xFFu]
+                   ^ s_crcTable8.t[5][(lo >> 16) & 0xFFu]
+                   ^ s_crcTable8.t[4][(lo >> 24) & 0xFFu]
+                   ^ s_crcTable8.t[3][hi & 0xFFu]
+                   ^ s_crcTable8.t[2][(hi >> 8) & 0xFFu]
+                   ^ s_crcTable8.t[1][(hi >> 16) & 0xFFu]
+                   ^ s_crcTable8.t[0][(hi >> 24) & 0xFFu];
+            data += 8;
+            remaining -= 8;
+        }
+#endif
+
+        for (uint32_t i = remaining; i; i--) {
             result = s_crcTable[(result ^ *data) & 0xFF] ^ (result >> 8);
             data++;
         }

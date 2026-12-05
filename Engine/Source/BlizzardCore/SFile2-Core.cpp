@@ -701,6 +701,43 @@ SFileLock::~SFileLock() {
 // VERIFY: 9e6a9095 manual
 // OFFSET: 0x00422530
 int32_t STORMAPI SFileReadFile(SFileImpl* file, void* buffer, uint32_t count, uint32_t* bytesRead, SOVERLAPPED* overlapped, uint32_t unused) {
+#if defined(WOWDECOMP_ARCH_64)
+    if (overlapped) {
+        Blizzard::File::SetLastErrorStack(nullptr);
+        return 0;
+    }
+
+    if (!count) {
+        if (bytesRead) {
+            *bytesRead = 0;
+        }
+        return 1;
+    }
+
+    if (file->m_type == SFILE_MEMORY || file->m_type == SFILE_ZIP_FILE) {
+        uint32_t available = file->m_position >= file->m_size ? 0 : file->m_size - file->m_position;
+        uint32_t read = std::min(available, count);
+
+        if (read) {
+            memcpy(buffer, file->m_data + file->m_position, read);
+            file->m_position += read;
+        }
+
+        if (bytesRead) {
+            *bytesRead = read;
+        }
+
+        if (read != count) {
+            Blizzard::File::SetLastErrorStack(nullptr);
+            SErrSetLastError(38);
+            return 0;
+        }
+
+        return 1;
+    }
+
+    Blizzard::File::SetLastErrorStack(nullptr);
+#else
     Blizzard::File::SetLastErrorStack(nullptr);
 
     if (overlapped) {
@@ -714,6 +751,7 @@ int32_t STORMAPI SFileReadFile(SFileImpl* file, void* buffer, uint32_t count, ui
 
         return 1;
     }
+#endif
 
     switch (file->m_type) {
         case SFILE_PLAIN: {

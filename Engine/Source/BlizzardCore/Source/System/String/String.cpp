@@ -16,6 +16,12 @@ uint32_t Blizzard::String::Copy(char* dst, const char* src, uint32_t maxchars) {
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t len = static_cast<uint32_t>(strnlen(src, maxchars - 1));
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+    return len;
+#else
     char* end = dst + maxchars - 1;
     char* p = dst;
 
@@ -32,6 +38,7 @@ uint32_t Blizzard::String::Copy(char* dst, const char* src, uint32_t maxchars) {
     *p = '\0';
 
     return static_cast<uint32_t>(p - dst);
+#endif
 }
 
 // VERIFY: a0f7b087 manual
@@ -41,6 +48,20 @@ uint32_t Blizzard::String::Append(char* dst, const char* src, uint32_t maxchars)
         return 0;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t existing = static_cast<uint32_t>(strnlen(dst, maxchars));
+    if (existing >= maxchars) {
+        return existing;
+    }
+    if (!src) {
+        return existing;
+    }
+    uint32_t avail = maxchars - 1 - existing;
+    uint32_t len = static_cast<uint32_t>(strnlen(src, avail));
+    memcpy(dst + existing, src, len);
+    dst[existing + len] = '\0';
+    return existing + len;
+#else
     char* end = dst + maxchars - 1;
     char* p = dst;
 
@@ -67,6 +88,7 @@ uint32_t Blizzard::String::Append(char* dst, const char* src, uint32_t maxchars)
     }
 
     return static_cast<uint32_t>(p - dst);
+#endif
 }
 
 // VERIFY: 109c466e auto

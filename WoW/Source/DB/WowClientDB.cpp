@@ -1,3 +1,4 @@
+#include <cstring>
 #include "WoW/Source/DB/WowClientDB.h"
 
 // INLINED
@@ -27,9 +28,9 @@ uint8_t* DecompressRow(const uint8_t* src, uint32_t size, uint8_t* dst) {
         if (*p == p[-1]) {
             int32_t run = p[1];
 
-            while (run) {
-                run--;
-                *out++ = *p;
+            if (run) {
+                memset(out, *p, run);
+                out += run;
             }
 
             p += 2;

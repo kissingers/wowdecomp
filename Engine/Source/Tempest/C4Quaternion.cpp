@@ -19,7 +19,7 @@ static void FromRotationMatrixImpl(float trace, C4Quaternion& q, const float* m)
     float* out = &q.x;
 
     if (trace > 0.0f) {
-        float s = sqrt(trace + 1.0f);
+        float s = sqrtf(trace + 1.0f);
         q.w = s * 0.5f;
         s = 0.5f / s;
         q.x = (m[2 * N + 1] - m[1 * N + 2]) * s;
@@ -37,7 +37,7 @@ static void FromRotationMatrixImpl(float trace, C4Quaternion& q, const float* m)
     uint32_t j = s_nextAxis[i];
     uint32_t k = s_nextAxis[j];
 
-    float s = sqrt(m[i * N + i] - m[j * N + j] - m[k * N + k] + 1.0f);
+    float s = sqrtf(m[i * N + i] - m[j * N + j] - m[k * N + k] + 1.0f);
     out[i] = s * 0.5f;
     s = 0.5f / s;
     q.w = (m[k * N + j] - m[j * N + k]) * s;
@@ -60,8 +60,8 @@ C4Quaternion::C4Quaternion(const C4QuaternionCompressed& compressed) {
 
     float length = this->z * this->z + this->x * this->x + this->y * this->y;
 
-    if (fabs(length - 1.0f) >= 0.00000095367432f) {
-        this->w = sqrt(1.0f - length);
+    if (fabsf(length - 1.0f) >= 0.00000095367432f) {
+        this->w = sqrtf(1.0f - length);
     } else {
         this->w = 0.0f;
     }
@@ -71,8 +71,8 @@ C4Quaternion::C4Quaternion(const C4QuaternionCompressed& compressed) {
 // OFFSET: 0x00982400
 void C4Quaternion::FromAngleAxis(float angle, const C3Vector& axis) {
     float half = angle * 0.5f;
-    float c = cos(half);
-    float s = sin(half);
+    float c = cosf(half);
+    float s = sinf(half);
     this->w = c;
     this->x = axis.x * s;
     this->y = axis.y * s;

@@ -474,15 +474,47 @@ void luaV_execute (lua_State *L, int nexeccalls) {
         continue;
       }
       case OP_GETGLOBAL: {
-        TValue g;
         TValue *rb = KBx(i);
-        sethvalue(L, &g, cl->env);
         lua_assert(ttisstring(rb));
+#if defined(WOWDECOMP_ARCH_64)
+        Table *h = cl->env;
+        TString *key = rawtsvalue(rb);
+        const TValue *res = luaH_getstr(h, key);
+        if (!ttisnil(res)) {
+          if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+            Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+          setobj2s(L, ra, res);
+        } else {
+          TValue g;
+          sethvalue(L, &g, h);
+          Protect(luaV_gettable(L, &g, rb, ra));
+        }
+#else
+        TValue g;
+        sethvalue(L, &g, cl->env);
         Protect(luaV_gettable(L, &g, rb, ra));
+#endif
         continue;
       }
       case OP_GETTABLE: {
+#if defined(WOWDECOMP_ARCH_64)
+        TValue *rb = RB(i);
+        TValue *rc = RKC(i);
+        if (ttistable(rb) && ttisstring(rc)) {
+          Table *h = hvalue(rb);
+          TString *key = rawtsvalue(rc);
+          const TValue *res = luaH_getstr(h, key);
+          if (!ttisnil(res)) {
+            if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+              Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+            setobj2s(L, ra, res);
+            continue;
+          }
+        }
+        Protect(luaV_gettable(L, rb, rc, ra));
+#else
         Protect(luaV_gettable(L, RB(i), RKC(i), ra));
+#endif
         continue;
       }
       case OP_SETGLOBAL: {
@@ -512,7 +544,23 @@ void luaV_execute (lua_State *L, int nexeccalls) {
       case OP_SELF: {
         StkId rb = RB(i);
         setobjs2s(L, ra+1, rb);
+#if defined(WOWDECOMP_ARCH_64)
+        TValue *rc = RKC(i);
+        if (ttistable(rb) && ttisstring(rc)) {
+          Table *h = hvalue(rb);
+          TString *key = rawtsvalue(rc);
+          const TValue *res = luaH_getstr(h, key);
+          if (!ttisnil(res)) {
+            if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+              Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+            setobj2s(L, ra, res);
+            continue;
+          }
+        }
+        Protect(luaV_gettable(L, rb, rc, ra));
+#else
         Protect(luaV_gettable(L, rb, RKC(i), ra));
+#endif
         continue;
       }
       case OP_ADD: {
@@ -904,15 +952,47 @@ void luaV_execute_profile (lua_State *L, int nexeccalls) {
         continue;
       }
       case OP_GETGLOBAL: {
-        TValue g;
         TValue *rb = KBx(i);
-        sethvalue(L, &g, cl->env);
         lua_assert(ttisstring(rb));
+#if defined(WOWDECOMP_ARCH_64)
+        Table *h = cl->env;
+        TString *key = rawtsvalue(rb);
+        const TValue *res = luaH_getstr(h, key);
+        if (!ttisnil(res)) {
+          if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+            Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+          setobj2s(L, ra, res);
+        } else {
+          TValue g;
+          sethvalue(L, &g, h);
+          Protect(luaV_gettable(L, &g, rb, ra));
+        }
+#else
+        TValue g;
+        sethvalue(L, &g, cl->env);
         Protect(luaV_gettable(L, &g, rb, ra));
+#endif
         continue;
       }
       case OP_GETTABLE: {
+#if defined(WOWDECOMP_ARCH_64)
+        TValue *rb = RB(i);
+        TValue *rc = RKC(i);
+        if (ttistable(rb) && ttisstring(rc)) {
+          Table *h = hvalue(rb);
+          TString *key = rawtsvalue(rc);
+          const TValue *res = luaH_getstr(h, key);
+          if (!ttisnil(res)) {
+            if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+              Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+            setobj2s(L, ra, res);
+            continue;
+          }
+        }
+        Protect(luaV_gettable(L, rb, rc, ra));
+#else
         Protect(luaV_gettable(L, RB(i), RKC(i), ra));
+#endif
         continue;
       }
       case OP_SETGLOBAL: {
@@ -942,7 +1022,23 @@ void luaV_execute_profile (lua_State *L, int nexeccalls) {
       case OP_SELF: {
         StkId rb = RB(i);
         setobjs2s(L, ra+1, rb);
+#if defined(WOWDECOMP_ARCH_64)
+        TValue *rc = RKC(i);
+        if (ttistable(rb) && ttisstring(rc)) {
+          Table *h = hvalue(rb);
+          TString *key = rawtsvalue(rc);
+          const TValue *res = luaH_getstr(h, key);
+          if (!ttisnil(res)) {
+            if (lua_tainteventcallback && h == hvalue(gt(L)) && res->taint && !lua_taintedclosure)
+              Protect(lua_tainteventcallback(L, 2, getstr(key), res->taint));
+            setobj2s(L, ra, res);
+            continue;
+          }
+        }
+        Protect(luaV_gettable(L, rb, rc, ra));
+#else
         Protect(luaV_gettable(L, rb, RKC(i), ra));
+#endif
         continue;
       }
       case OP_ADD: {

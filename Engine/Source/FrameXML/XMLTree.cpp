@@ -50,10 +50,25 @@ static void handle_body(void* userData, const char* s, int len) {
         }
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t needed = node->m_bodyLen + static_cast<uint32_t>(len) + 1;
+    if (needed > node->m_bodyCap) {
+        uint32_t newCap = node->m_bodyCap ? node->m_bodyCap : 64;
+        while (newCap < needed) {
+            newCap <<= 1;
+        }
+        node->m_body = static_cast<char*>(SMemReAlloc(node->m_body, newCap, __FILE__, __LINE__, 0));
+        node->m_bodyCap = newCap;
+    }
+    memcpy(&node->m_body[node->m_bodyLen], s, len);
+    node->m_bodyLen += static_cast<uint32_t>(len);
+    node->m_body[node->m_bodyLen] = '\0';
+#else
     node->m_body = static_cast<char*>(SMemReAlloc(node->m_body, node->m_bodyLen + len + 1, __FILE__, __LINE__, 0));
     memcpy(&node->m_body[node->m_bodyLen], s, len);
     node->m_bodyLen += len;
     node->m_body[node->m_bodyLen] = '\0';
+#endif
 }
 
 // VERIFY: 39eb725a auto
@@ -65,6 +80,22 @@ void XMLNode::Detach() {
 
     XMLNode* child = this->m_parent->m_child;
 
+#if defined(WOWDECOMP_ARCH_64)
+    XMLNode* prev = nullptr;
+    if (child == this) {
+        this->m_parent->m_child = this->m_next;
+    } else {
+        while (child->m_next != this) {
+            child = child->m_next;
+        }
+        prev = child;
+        child->m_next = this->m_next;
+    }
+
+    if (this->m_parent->m_lastChild == this) {
+        this->m_parent->m_lastChild = prev;
+    }
+#else
     if (child == this) {
         this->m_parent->m_child = this->m_next;
     } else {
@@ -74,6 +105,7 @@ void XMLNode::Detach() {
 
         child->m_next = this->m_next;
     }
+#endif
 
     this->m_next = nullptr;
     this->m_parent = nullptr;
@@ -87,6 +119,10 @@ void XMLNode::Init(XMLNode* parent, const char* name) {
     this->m_name.Copy(name);
     this->m_body = nullptr;
     this->m_bodyLen = 0;
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_lastChild = nullptr;
+    this->m_bodyCap = 0;
+#endif
 
     if (this->m_parent && this->m_parent->m_body) {
         this->m_userData = nullptr;
@@ -195,6 +231,15 @@ static void begin_element(void* userData, const char* name, const char** atts) {
     XMLNode* parent = tree->m_current;
 
     if (parent) {
+#if defined(WOWDECOMP_ARCH_64)
+        if (parent->m_lastChild) {
+            parent->m_lastChild->m_next = node;
+            parent->m_lastChild = node;
+        } else {
+            parent->m_child = node;
+            parent->m_lastChild = node;
+        }
+#else
         XMLNode* child = parent->m_child;
 
         if (child) {
@@ -206,6 +251,7 @@ static void begin_element(void* userData, const char* name, const char** atts) {
         } else {
             parent->m_child = node;
         }
+#endif
     } else {
         tree->m_root = node;
     }
@@ -260,11 +306,18 @@ void XMLNode::Recycle() {
         this->m_child->Recycle();
         this->m_child = nullptr;
     }
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_lastChild = nullptr;
+#endif
 
     if (this->m_body) {
         SMemFree(this->m_body, __FILE__, __LINE__, 0);
         this->m_body = nullptr;
     }
+#if defined(WOWDECOMP_ARCH_64)
+    this->m_bodyLen = 0;
+    this->m_bodyCap = 0;
+#endif
 
     this->m_attributes.Clear();
     this->m_next = s_freeNodes;

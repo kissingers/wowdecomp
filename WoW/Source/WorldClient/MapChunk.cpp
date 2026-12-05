@@ -687,7 +687,7 @@ void CMapChunk::CreateBounds() {
     float ex = this->m_bbox.t.x - this->m_sphere.c.x;
     float ey = this->m_bbox.t.y - this->m_sphere.c.y;
     float ez = this->m_bbox.t.z - this->m_sphere.c.z;
-    this->m_sphere.r = sqrt(ex * ex + ey * ey + ez * ez);
+    this->m_sphere.r = sqrtf(ex * ex + ey * ey + ez * ez);
 }
 
 // VERIFY: baa581e9 auto

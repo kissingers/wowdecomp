@@ -1733,7 +1733,17 @@ void CGWorldFrame::OnWorldRender() {
     CShaderEffect::UpdateProjMatrix();
     CWorld::Render(this->m_camera->m_position, this->m_elapsedSec);
     CMap::RenderFootprints();
+#if defined(WOWDECOMP_ARCH_64)
+    if (ObjectMgr* objMgr = ClntObjMgrGetCurrent()) {
+        for (CGObject_C* object = objMgr->m_visibleObjects.Head(); object; object = objMgr->m_visibleObjects.Next(object)) {
+            if (object->m_obj->m_type & TYPE_UNIT) {
+                static_cast<CGUnit_C*>(object)->PostAnimate(this);
+            }
+        }
+    }
+#else
     ClntObjMgrEnumVisibleObjects(UnitPostAnimateProc, this);
+#endif
     CGUnit_C::NamePlateSetResortAll(false);
     CGUnit_C::NamePlateUpdateLevels(false);
     CGUnit_C::NamePlateUpdateColor(false);
@@ -2065,7 +2075,31 @@ void CGWorldFrame::OnWorldUpdate() {
     UpdatePendingPortraits();
     this->MoveToFreeList(&this->m_modelList);
     this->MoveToFreeList(&this->m_hitModelList);
+#if defined(WOWDECOMP_ARCH_64)
+    if (ObjectMgr* objMgr = ClntObjMgrGetCurrent()) {
+        for (CGObject_C* object = objMgr->m_visibleObjects.Head(); object; object = objMgr->m_visibleObjects.Next(object)) {
+            switch (object->m_obj->m_type) {
+                case HEIR_TYPE_UNIT:
+                case HEIR_TYPE_PLAYER:
+                    static_cast<CGUnit_C*>(object)->UpdateDisplay(FrameTime::s_curTimeMs);
+                    break;
+
+                case HEIR_TYPE_GAMEOBJECT:
+                    static_cast<CGGameObject_C*>(object)->UpdateDisplay(FrameTime::s_curTimeMs);
+                    break;
+
+                case HEIR_TYPE_DYNAMICOBJECT:
+                    static_cast<CGDynamicObject_C*>(object)->UpdateDisplay(FrameTime::s_curTimeMs);
+                    break;
+
+                default:
+                    break;
+            }
+        }
+    }
+#else
     ClntObjMgrEnumVisibleObjects(UnitUpdateProc, nullptr);
+#endif
     World::SetObjectCollisionCallback(ObjectCollisionProc);
     CEffect::CleanUpStaticLists();
     CMissile::UpdateStaticLists();

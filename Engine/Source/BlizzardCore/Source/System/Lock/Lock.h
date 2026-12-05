@@ -2,6 +2,9 @@
 #define ENGINE_SOURCE_BLIZZARDCORE_SOURCE_SYSTEM_LOCK_LOCK_H
 
 #include <cstdint>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include <new>
 #include <windows.h>
 #include "Engine/Source/BlizzardCore/Source/System/Process/Process.h"
@@ -19,6 +22,16 @@ class Atomic {
     int32_t Decrement();
     int32_t Increment();
 };
+
+#if defined(WOWDECOMP_ARCH_64)
+inline int32_t Atomic::Increment() {
+    return _InterlockedIncrement(reinterpret_cast<volatile long*>(&this->m_value));
+}
+
+inline int32_t Atomic::Decrement() {
+    return _InterlockedDecrement(reinterpret_cast<volatile long*>(&this->m_value));
+}
+#endif
 
 template <class T>
 class ConstructOnce {

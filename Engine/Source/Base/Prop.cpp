@@ -3,6 +3,22 @@
 #include "Engine/Source/Os/Tls.h"
 #include "Engine/Source/Storm/H/storm.h"
 
+#if defined(WOWDECOMP_ARCH_64)
+
+namespace BasePropDetail {
+    thread_local HPROPCONTEXT tl_propContext = nullptr;
+}
+
+void PropInitialize() {
+    BasePropDetail::tl_propContext = nullptr;
+}
+
+void PropDestroy() {
+    BasePropDetail::tl_propContext = nullptr;
+}
+
+#else
+
 // STATIC: 0x00B41668
 static uint32_t s_tlsIndex;
 
@@ -47,6 +63,8 @@ void PropSet(PROPERTY id, void* value) {
         context[id] = value;
     }
 }
+
+#endif
 
 // VERIFY: d39268e3 manual
 // OFFSET: 0x0047CC70

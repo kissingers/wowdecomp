@@ -68,7 +68,11 @@ typedef union {
 ** Tagged Values
 */
 
+#if defined(WOWDECOMP_ARCH_64)
+#define TValuefields	Value value; const char *taint; int tt
+#else
 #define TValuefields	Value value; int tt; const char *taint
+#endif
 
 typedef struct lua_TValue {
   TValuefields;
@@ -339,7 +343,11 @@ typedef union Closure {
 typedef union TKey {
   struct {
     TValuefields;
+#if defined(WOWDECOMP_ARCH_64)
+    int next;  /* relative node offset for chaining */
+#else
     struct Node *next;  /* for chaining */
+#endif
   } nk;
   TValue tvk;
 } TKey;
@@ -355,12 +363,21 @@ typedef struct Table {
   CommonHeader;
   lu_byte flags;  /* 1<<p means tagmethod(p) is not present */ 
   lu_byte lsizenode;  /* log2 of size of `node' array */
+#if defined(WOWDECOMP_ARCH_64)
+  int sizearray;  /* size of `array' array */
+  struct Table *metatable;
+  TValue *array;  /* array part */
+  Node *node;
+  Node *lastfree;  /* any free position is before this position */
+  GCObject *gclist;
+#else
   struct Table *metatable;
   TValue *array;  /* array part */
   Node *node;
   Node *lastfree;  /* any free position is before this position */
   GCObject *gclist;
   int sizearray;  /* size of `array' array */
+#endif
 } Table;
 
 

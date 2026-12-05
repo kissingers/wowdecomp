@@ -40,6 +40,10 @@ class XMLNode {
     /* 0020 */ TSGrowableArray<CXMLAttribute> m_attributes;
     /* 0030 */ uint32_t m_offset;
     /* 0034 */ XMLNode* m_next;
+#if defined(WOWDECOMP_ARCH_64)
+    XMLNode* m_lastChild;
+    uint32_t m_bodyCap;
+#endif
 
     static CDataAllocator s_allocator;
 

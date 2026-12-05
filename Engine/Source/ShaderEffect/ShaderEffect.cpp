@@ -552,7 +552,7 @@ void CShaderEffect::SetLocalLighting(CM2Lighting* lighting, int32_t enabled, con
     CShaderEffect::s_sunDir = lighting->m_sunDir;
 
     if (CShaderEffect::s_sunDir.x != 0.0f || CShaderEffect::s_sunDir.y != 0.0f || CShaderEffect::s_sunDir.z != 0.0f) {
-        float scale = 1.0 / sqrt(CShaderEffect::s_sunDir.z * CShaderEffect::s_sunDir.z + CShaderEffect::s_sunDir.y * CShaderEffect::s_sunDir.y + CShaderEffect::s_sunDir.x * CShaderEffect::s_sunDir.x);
+        float scale = 1.0f / sqrtf(CShaderEffect::s_sunDir.z * CShaderEffect::s_sunDir.z + CShaderEffect::s_sunDir.y * CShaderEffect::s_sunDir.y + CShaderEffect::s_sunDir.x * CShaderEffect::s_sunDir.x);
         CShaderEffect::s_sunDir.x = CShaderEffect::s_sunDir.x * scale;
         CShaderEffect::s_sunDir.y = CShaderEffect::s_sunDir.y * scale;
         CShaderEffect::s_sunDir.z = scale * CShaderEffect::s_sunDir.z;
@@ -612,6 +612,9 @@ CShaderEffect::CShaderEffect() {
 // VERIFY: f66fd164 auto
 // OFFSET: 0x007A8A60
 LocalLights::LocalLights() {
+#if defined(WOWDECOMP_ARCH_64)
+    memset(this, 0, sizeof(*this));
+#else
     for (uint32_t i = 0; i < 4; i++) {
         this->m_color[i].x = 0.0f;
         this->m_color[i].y = 0.0f;
@@ -631,4 +634,5 @@ LocalLights::LocalLights() {
         this->m_linearAttenuation[i] = 0.0f;
         this->m_quadraticAttenuation[i] = 0.0f;
     }
+#endif
 }

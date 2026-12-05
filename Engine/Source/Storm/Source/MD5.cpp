@@ -80,19 +80,27 @@ MD5::MD5(char* str) {
 
 // INLINED
 static void Decode(uint32_t* output, const uint8_t* input, uint32_t len) {
+#if defined(WOWDECOMP_ARCH_64)
+    memcpy(output, input, len);
+#else
     for (uint32_t i = 0, j = 0; j < len; i++, j += 4) {
         output[i] = static_cast<uint32_t>(input[j]) | (static_cast<uint32_t>(input[j + 1]) << 8) | (static_cast<uint32_t>(input[j + 2]) << 16) | (static_cast<uint32_t>(input[j + 3]) << 24);
     }
+#endif
 }
 
 // INLINED
 static void Encode(uint8_t* output, const uint32_t* input, uint32_t len) {
+#if defined(WOWDECOMP_ARCH_64)
+    memcpy(output, input, len);
+#else
     for (uint32_t i = 0, j = 0; j < len; i++, j += 4) {
         output[j] = static_cast<uint8_t>(input[i] & 0xFF);
         output[j + 1] = static_cast<uint8_t>((input[i] >> 8) & 0xFF);
         output[j + 2] = static_cast<uint8_t>((input[i] >> 16) & 0xFF);
         output[j + 3] = static_cast<uint8_t>((input[i] >> 24) & 0xFF);
     }
+#endif
 }
 
 // VERIFY: fb13b4ee auto

@@ -21,6 +21,9 @@ class MemChunk {
 class MemPool {
     public:
     /* 0000 */ TSFixedArray<MemChunk*> m_chunks;
+#if defined(WOWDECOMP_ARCH_64)
+    void* m_free;
+#endif
     /* 000C */ uint32_t m_chunkSize;
     /* 0010 */ uint32_t m_blockSize;
     /* 0014 */ uint32_t m_numBlocks;

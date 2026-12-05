@@ -212,20 +212,20 @@ static __inline void FMOD_vorbis_fpu_setround(vorbis_fpu_control *fpu){
 
 static __inline void FMOD_vorbis_fpu_restore(vorbis_fpu_control fpu){
 }
-    #define FMOD_ogg_cos (float)cos
-    #define FMOD_ogg_acos (float)acos
-    #define FMOD_ogg_sin (float)sin
-    #define FMOD_ogg_sqrt (float)sqrt
-    #define FMOD_ogg_fabs (float)fabs
-    #define FMOD_ogg_ceil (float)ceil
-    #define FMOD_ogg_floor (float)floor
-    #define FMOD_ogg_exp (float)exp
-    #define FMOD_ogg_log (float)log
-    #define FMOD_ogg_ldexp (float)ldexp
-    #define FMOD_ogg_frexp (float)frexp
-    #define FMOD_ogg_atan (float)atan
-    #define FMOD_ogg_pow (float)pow
-    #define FMOD_ogg_rint (float)rint
+    #define FMOD_ogg_cos cosf
+    #define FMOD_ogg_acos acosf
+    #define FMOD_ogg_sin sinf
+    #define FMOD_ogg_sqrt sqrtf
+    #define FMOD_ogg_fabs fabsf
+    #define FMOD_ogg_ceil ceilf
+    #define FMOD_ogg_floor floorf
+    #define FMOD_ogg_exp expf
+    #define FMOD_ogg_log logf
+    #define FMOD_ogg_ldexp ldexpf
+    #define FMOD_ogg_frexp frexpf
+    #define FMOD_ogg_atan atanf
+    #define FMOD_ogg_pow powf
+    #define FMOD_ogg_rint(_x) (floorf((_x)+0.5f))
 #endif /* Special MSVC 32 bit implementation */
 
 
@@ -246,20 +246,20 @@ static __inline void FMOD_vorbis_fpu_setround(vorbis_fpu_control *fpu){
 
 static __inline void FMOD_vorbis_fpu_restore(vorbis_fpu_control fpu){
 }
-    #define FMOD_ogg_cos (float)cos
-    #define FMOD_ogg_acos (float)acos
-    #define FMOD_ogg_sin (float)sin
-    #define FMOD_ogg_sqrt (float)sqrt
-    #define FMOD_ogg_fabs (float)fabs
-    #define FMOD_ogg_ceil (float)ceil
-    #define FMOD_ogg_floor (float)floor
-    #define FMOD_ogg_exp (float)exp
-    #define FMOD_ogg_log (float)log
-    #define FMOD_ogg_ldexp (float)ldexp
-    #define FMOD_ogg_frexp (float)frexp
-    #define FMOD_ogg_atan (float)atan
-    #define FMOD_ogg_pow (float)pow
-    #define FMOD_ogg_rint (float)rint
+    #define FMOD_ogg_cos cosf
+    #define FMOD_ogg_acos acosf
+    #define FMOD_ogg_sin sinf
+    #define FMOD_ogg_sqrt sqrtf
+    #define FMOD_ogg_fabs fabsf
+    #define FMOD_ogg_ceil ceilf
+    #define FMOD_ogg_floor floorf
+    #define FMOD_ogg_exp expf
+    #define FMOD_ogg_log logf
+    #define FMOD_ogg_ldexp ldexpf
+    #define FMOD_ogg_frexp frexpf
+    #define FMOD_ogg_atan atanf
+    #define FMOD_ogg_pow powf
+    #define FMOD_ogg_rint(_x) (floorf((_x)+0.5f))
     
 #endif /* Special MSVC x64 implementation */
 
@@ -270,20 +270,20 @@ static __inline void FMOD_vorbis_fpu_restore(vorbis_fpu_control fpu){
 
 typedef int vorbis_fpu_control;
     
-    #define FMOD_ogg_cos (float)cos
-    #define FMOD_ogg_acos (float)acos
-    #define FMOD_ogg_sin (float)sin
-    #define FMOD_ogg_sqrt (float)sqrt
-    #define FMOD_ogg_fabs (float)fabs
-    #define FMOD_ogg_ceil (float)ceil
-    #define FMOD_ogg_floor (float)floor
-    #define FMOD_ogg_exp (float)exp
-    #define FMOD_ogg_log (float)log
-    #define FMOD_ogg_ldexp (float)ldexp
-    #define FMOD_ogg_frexp (float)frexp
-    #define FMOD_ogg_atan (float)atan
-    #define FMOD_ogg_pow (float)pow
-    #define FMOD_ogg_rint (float)rint
+    #define FMOD_ogg_cos cosf
+    #define FMOD_ogg_acos acosf
+    #define FMOD_ogg_sin sinf
+    #define FMOD_ogg_sqrt sqrtf
+    #define FMOD_ogg_fabs fabsf
+    #define FMOD_ogg_ceil ceilf
+    #define FMOD_ogg_floor floorf
+    #define FMOD_ogg_exp expf
+    #define FMOD_ogg_log logf
+    #define FMOD_ogg_ldexp ldexpf
+    #define FMOD_ogg_frexp frexpf
+    #define FMOD_ogg_atan atanf
+    #define FMOD_ogg_pow powf
+    #define FMOD_ogg_rint(_x) (floorf((_x)+0.5f))
     
 static int FMOD_vorbis_ftoi(double f){
         /* Note: MSVC and GCC (at least on some systems) round towards zero, thus,

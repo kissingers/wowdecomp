@@ -8,6 +8,7 @@ void M2ArrayOffsetOverflow(const void* array, const void* data) {
     SErrDisplayAppFatalMessage(message, __FILE__, __LINE__);
 }
 
+#if !defined(WOWDECOMP_ARCH_64)
 // VERIFY: f762ece4 auto
 // OFFSET: 0x0081CE60
 ubyte4::operator uint32_t() const {
@@ -19,6 +20,7 @@ ubyte4::operator uint32_t() const {
 uint8_t ubyte4::operator[](uint32_t index) const {
     return this->b[index];
 }
+#endif
 
 // VERIFY: 0535117b manual
 // OFFSET: 0x00978AD0

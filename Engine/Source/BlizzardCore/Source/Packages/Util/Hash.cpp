@@ -1,6 +1,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include "Engine/Source/BlizzardCore/Source/Packages/Util/Hash.h"
 
 #define rot(x, k) (((x) << (k)) | ((x) >> (32 - (k))))
@@ -31,10 +32,20 @@
 uint32_t Blizzard::Util::Hash32I(const char* str, uint32_t length) {
     uint32_t hash = 2166136261u;
 
+#if defined(WOWDECOMP_ARCH_64)
+    while (length--) {
+        uint8_t c = static_cast<uint8_t>(*str++);
+        if (static_cast<uint8_t>(c - 'a') <= static_cast<uint8_t>('z' - 'a')) {
+            c -= 32;
+        }
+        hash = 16777619u * (hash ^ c);
+    }
+#else
     while (length) {
         length--;
         hash = 16777619u * (hash ^ toupper(static_cast<uint8_t>(*str++)));
     }
+#endif
 
     return hash;
 }
@@ -49,6 +60,33 @@ void Blizzard::Util::hashlittle2(const void* key, size_t length, uint32_t* pc, u
     a = b = c = 0xDEADBEEF + static_cast<uint32_t>(length) + *pc;
     c += *pb;
 
+#if defined(WOWDECOMP_ARCH_64)
+    const uint8_t* k8 = static_cast<const uint8_t*>(key);
+    while (length > 12) {
+        uint32_t k0, k1, k2;
+        memcpy(&k0, k8, 4);
+        memcpy(&k1, k8 + 4, 4);
+        memcpy(&k2, k8 + 8, 4);
+        a += k0;
+        b += k1;
+        c += k2;
+        mix(a, b, c);
+        length -= 12;
+        k8 += 12;
+    }
+
+    if (length) {
+        uint32_t tail[3] = {};
+        memcpy(tail, k8, length);
+        a += tail[0];
+        b += tail[1];
+        c += tail[2];
+    } else {
+        *pc = c;
+        *pb = b;
+        return;
+    }
+#else
     if ((reinterpret_cast<uintptr_t>(key) & 0x3) == 0) {
         const uint32_t* k = static_cast<const uint32_t*>(key);
 
@@ -171,6 +209,7 @@ void Blizzard::Util::hashlittle2(const void* key, size_t length, uint32_t* pc, u
             case 0: *pc = c; *pb = b; return;
         }
     }
+#endif
 
     final(a, b, c);
     *pc = c;

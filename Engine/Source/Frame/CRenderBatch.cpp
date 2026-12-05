@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -41,7 +42,28 @@ static int32_t SortByTexture(const void* elem1, const void* elem2) {
 // OFFSET: 0x00484450
 void CRenderBatch::Finish() {
     if (this->m_texturelist.Count() > 1) {
+#if defined(WOWDECOMP_ARCH_64)
+        std::stable_sort(
+            this->m_texturelist.Ptr(),
+            this->m_texturelist.Ptr() + this->m_texturelist.Count(),
+            [](const CSimpleBatchedMesh& mesh1, const CSimpleBatchedMesh& mesh2) {
+                if (mesh1.m_textureID != mesh2.m_textureID) {
+                    return reinterpret_cast<uintptr_t>(mesh1.m_textureID) < reinterpret_cast<uintptr_t>(mesh2.m_textureID);
+                }
+
+                int32_t alphaMode1 = (mesh1.m_color && mesh1.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh1.m_alphaMode;
+                int32_t alphaMode2 = (mesh2.m_color && mesh2.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh2.m_alphaMode;
+
+                if (alphaMode1 != alphaMode2) {
+                    return alphaMode1 < alphaMode2;
+                }
+
+                return reinterpret_cast<uintptr_t>(mesh1.m_shader) < reinterpret_cast<uintptr_t>(mesh2.m_shader);
+            }
+        );
+#else
         qsort(this->m_texturelist.Ptr(), this->m_texturelist.Count(), sizeof(CSimpleBatchedMesh), &SortByTexture);
+#endif
     }
 }
 

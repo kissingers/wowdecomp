@@ -36,7 +36,11 @@ struct PkwareBuffer {
 };
 
 struct ZlibAllocBuffer {
+#if defined(WOWDECOMP_ARCH_64)
+    alignas(16) uint8_t m_buffer[300000];
+#else
     /* 00000 */ uint8_t m_buffer[300000];
+#endif
     /* 493E0 */ uint8_t* m_next;
 };
 

@@ -52,7 +52,12 @@ void CStringMemory::AllocateBlock(uint32_t size) {
 // VERIFY: dc39ef0f auto
 // OFFSET: 0x0047CE40
 char* CStringMemory::New(const char* str) {
+#if defined(WOWDECOMP_ARCH_64)
+    size_t len = strlen(str);
+    uint32_t bytes = static_cast<uint32_t>((len + sizeof(char*) + 8) & ~size_t(7));
+#else
     uint32_t bytes = (SStrLen(str) + sizeof(char*) + 4) & ~3;
+#endif
 
     if (this->m_cursor + bytes > this->m_blockEnd) {
         this->AllocateBlock(bytes);
@@ -68,7 +73,11 @@ char* CStringMemory::New(const char* str) {
 // VERIFY: b5fb4508 manual
 // OFFSET: 0x0047CE90
 const char* CStringManager::Add(const char* str) {
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t index = SStrHashHT(str) & (BUCKET_COUNT - 1);
+#else
     uint32_t index = SStrHashHT(str) % 521;
+#endif
 
     for (char* entry = this->m_buckets[index]; entry; entry = *reinterpret_cast<char**>(entry)) {
         if (!SStrCmp(str, entry + sizeof(char*), STORM_MAX_STR)) {

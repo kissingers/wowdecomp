@@ -123,6 +123,31 @@ class SRWLock {
 
 class CSRWLock {
     public:
+#if defined(WOWDECOMP_ARCH_64)
+    /* 0000 */ alignas(64) SRWLOCK m_srwLock;
+
+    CSRWLock() {
+        InitializeSRWLock(&this->m_srwLock);
+    }
+
+    ~CSRWLock() = default;
+
+    void Enter(int32_t forwriting) {
+        if (forwriting) {
+            AcquireSRWLockExclusive(&this->m_srwLock);
+        } else {
+            AcquireSRWLockShared(&this->m_srwLock);
+        }
+    }
+
+    void Leave(int32_t fromwriting) {
+        if (fromwriting) {
+            ReleaseSRWLockExclusive(&this->m_srwLock);
+        } else {
+            ReleaseSRWLockShared(&this->m_srwLock);
+        }
+    }
+#else
     /* 0000 */ SRWLock::SURWLOCK m_opaqueData;
     /* 000C */ uint8_t unused_000C[12];
 
@@ -130,6 +155,7 @@ class CSRWLock {
     ~CSRWLock();
     void Enter(int32_t forwriting);
     void Leave(int32_t fromwriting);
+#endif
 };
 
 #endif

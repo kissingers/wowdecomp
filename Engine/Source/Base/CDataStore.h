@@ -58,6 +58,130 @@ class CDataStore {
     CDataStore& Set(uint32_t pos, uint32_t val);
 };
 
+#if defined(WOWDECOMP_ARCH_64)
+inline int32_t CDataStore::FetchWrite(uint32_t pos, uint32_t bytes, const char* fileName, int32_t lineNumber) {
+    if (pos >= this->m_base && pos + bytes <= this->m_base + this->m_alloc) {
+        return 1;
+    }
+    return this->InternalFetchWrite(pos, bytes, this->m_data, this->m_base, this->m_alloc, fileName, lineNumber) ? 1 : 0;
+}
+
+inline int32_t CDataStore::FetchRead(uint32_t pos, uint32_t bytes) {
+    if (pos + bytes > this->m_size) {
+        this->m_read = this->m_size + 1;
+        return 0;
+    }
+    if (pos >= this->m_base && pos + bytes <= this->m_base + this->m_alloc) {
+        return 1;
+    }
+    if (this->InternalFetchRead(pos, bytes, this->m_data, this->m_base, this->m_alloc)) {
+        return 1;
+    }
+    this->m_read = this->m_size + 1;
+    return 0;
+}
+
+inline CDataStore& CDataStore::Set(uint32_t pos, uint8_t val) {
+    this->FetchWrite(pos, sizeof(val), nullptr, 0);
+    this->m_data[pos - this->m_base] = val;
+    return *this;
+}
+
+inline CDataStore& CDataStore::Set(uint32_t pos, uint16_t val) {
+    this->FetchWrite(pos, sizeof(val), nullptr, 0);
+    *reinterpret_cast<uint16_t*>(&this->m_data[pos - this->m_base]) = val;
+    return *this;
+}
+
+inline CDataStore& CDataStore::Set(uint32_t pos, uint32_t val) {
+    this->FetchWrite(pos, sizeof(val), nullptr, 0);
+    *reinterpret_cast<uint32_t*>(&this->m_data[pos - this->m_base]) = val;
+    return *this;
+}
+
+inline CDataStore& CDataStore::Put(uint8_t val) {
+    this->FetchWrite(this->m_size, sizeof(val), nullptr, 0);
+    this->m_data[this->m_size - this->m_base] = val;
+    this->m_size += sizeof(val);
+    return *this;
+}
+
+inline CDataStore& CDataStore::Put(uint16_t val) {
+    this->FetchWrite(this->m_size, sizeof(val), nullptr, 0);
+    *reinterpret_cast<uint16_t*>(&this->m_data[this->m_size - this->m_base]) = val;
+    this->m_size += sizeof(val);
+    return *this;
+}
+
+inline CDataStore& CDataStore::Put(uint32_t val) {
+    this->FetchWrite(this->m_size, sizeof(val), nullptr, 0);
+    *reinterpret_cast<uint32_t*>(&this->m_data[this->m_size - this->m_base]) = val;
+    this->m_size += sizeof(val);
+    return *this;
+}
+
+inline CDataStore& CDataStore::Put(uint64_t val) {
+    this->FetchWrite(this->m_size, sizeof(val), nullptr, 0);
+    *reinterpret_cast<uint64_t*>(&this->m_data[this->m_size - this->m_base]) = val;
+    this->m_size += sizeof(val);
+    return *this;
+}
+
+inline CDataStore& CDataStore::Put(float val) {
+    this->FetchWrite(this->m_size, sizeof(val), nullptr, 0);
+    *reinterpret_cast<float*>(&this->m_data[this->m_size - this->m_base]) = val;
+    this->m_size += sizeof(val);
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(uint8_t& val) {
+    if (this->FetchRead(this->m_read, sizeof(val))) {
+        val = this->m_data[this->m_read - this->m_base];
+        this->m_read += sizeof(val);
+    }
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(uint16_t& val) {
+    if (this->FetchRead(this->m_read, sizeof(val))) {
+        val = *reinterpret_cast<uint16_t*>(&this->m_data[this->m_read - this->m_base]);
+        this->m_read += sizeof(val);
+    }
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(uint32_t& val) {
+    if (this->FetchRead(this->m_read, sizeof(val))) {
+        val = *reinterpret_cast<uint32_t*>(&this->m_data[this->m_read - this->m_base]);
+        this->m_read += sizeof(val);
+    }
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(uint64_t& val) {
+    if (this->FetchRead(this->m_read, sizeof(val))) {
+        val = *reinterpret_cast<uint64_t*>(&this->m_data[this->m_read - this->m_base]);
+        this->m_read += sizeof(val);
+    }
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(float& val) {
+    if (this->FetchRead(this->m_read, sizeof(val))) {
+        val = *reinterpret_cast<float*>(&this->m_data[this->m_read - this->m_base]);
+        this->m_read += sizeof(val);
+    }
+    return *this;
+}
+
+inline CDataStore& CDataStore::Get(int32_t& val) {
+    uint32_t value = 0;
+    this->Get(value);
+    val = static_cast<int32_t>(value);
+    return *this;
+}
+#endif
+
 template <uint32_t size>
 class CDataStoreCache : public CDataStore {
     public:
@@ -117,11 +241,18 @@ void CDataStoreCache<size>::InternalDestroy(uint8_t*& data, uint32_t& base, uint
 // OFFSET: 0x008CD0B0
 template <uint32_t size>
 int32_t CDataStoreCache<size>::InternalFetchWrite(uint32_t pos, uint32_t bytes, uint8_t*& data, uint32_t& base, uint32_t& alloc, const char* fileName, int32_t lineNumber) {
-    uint32_t newAlloc = pos + bytes;
+    uint32_t needed = pos + bytes;
 
-    if (newAlloc <= alloc) {
+    if (needed <= alloc) {
         return 1;
     }
+
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t doubled = alloc ? alloc * 2 : 256u;
+    uint32_t newAlloc = ((needed > doubled ? needed : doubled) + 255u) & ~255u;
+#else
+    uint32_t newAlloc = needed;
+#endif
 
     if (data != this->m_cache) {
         data = static_cast<uint8_t*>(CDataStore::ReAlloc(data, newAlloc, fileName, lineNumber));

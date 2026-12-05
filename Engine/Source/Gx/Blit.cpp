@@ -1,5 +1,8 @@
 #include <cstdint>
 #include <cstring>
+#ifdef WOWDECOMP_ARCH_64
+#include <emmintrin.h>
+#endif
 #include "Engine/Source/Gx/Blit.h"
 #include "Engine/Source/Tempest/C2iVector.h"
 #include "Engine/Source/Tempest/CImVector.h"
@@ -40,6 +43,23 @@ void Dxt5AlphaTable(uint8_t* alphas) {
     int32_t a0 = alphas[0];
     int32_t a1 = alphas[1];
 
+#ifdef WOWDECOMP_ARCH_64
+    if (a0 > a1) {
+        alphas[2] = static_cast<uint8_t>(((6 * a0 + a1 + 3) * 9363u) >> 16);
+        alphas[3] = static_cast<uint8_t>(((5 * a0 + 2 * a1 + 3) * 9363u) >> 16);
+        alphas[4] = static_cast<uint8_t>(((4 * a0 + 3 * a1 + 3) * 9363u) >> 16);
+        alphas[5] = static_cast<uint8_t>(((3 * a0 + 4 * a1 + 3) * 9363u) >> 16);
+        alphas[6] = static_cast<uint8_t>(((2 * a0 + 5 * a1 + 3) * 9363u) >> 16);
+        alphas[7] = static_cast<uint8_t>(((a0 + 6 * a1 + 3) * 9363u) >> 16);
+    } else {
+        alphas[2] = static_cast<uint8_t>(((4 * a0 + a1 + 2) * 13108u) >> 16);
+        alphas[3] = static_cast<uint8_t>(((3 * a0 + 2 * a1 + 2) * 13108u) >> 16);
+        alphas[4] = static_cast<uint8_t>(((2 * a0 + 3 * a1 + 2) * 13108u) >> 16);
+        alphas[5] = static_cast<uint8_t>(((a0 + 4 * a1 + 2) * 13108u) >> 16);
+        alphas[6] = 0;
+        alphas[7] = 0xFF;
+    }
+#else
     if (alphas[0] > alphas[1]) {
         alphas[2] = (6 * a0 + a1 + 3) / 7;
         alphas[3] = (5 * a0 + 2 * a1 + 3) / 7;
@@ -55,6 +75,7 @@ void Dxt5AlphaTable(uint8_t* alphas) {
         alphas[6] = 0;
         alphas[7] = 0xFF;
     }
+#endif
 }
 
 // VERIFY: 99da9511 auto
@@ -147,6 +168,32 @@ static void Blit_Argb8888_Abgr8888(const C2iVector& size, const void* in, uint32
     const uint8_t* src = static_cast<const uint8_t*>(in);
     uint8_t* dst = static_cast<uint8_t*>(out);
 
+#ifdef WOWDECOMP_ARCH_64
+    const __m128i maskRB = _mm_set1_epi32(0x00FF00FF);
+    const __m128i maskGA = _mm_set1_epi32(static_cast<int32_t>(0xFF00FF00));
+
+    for (int32_t y = size.y; y; y--) {
+        const uint32_t* srcRow = reinterpret_cast<const uint32_t*>(src);
+        uint32_t* dstRow = reinterpret_cast<uint32_t*>(dst);
+        int32_t x = 0;
+
+        for (; x + 4 <= size.x; x += 4) {
+            __m128i px = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcRow + x));
+            __m128i rb = _mm_and_si128(px, maskRB);
+            __m128i ga = _mm_and_si128(px, maskGA);
+            __m128i swapped = _mm_or_si128(ga, _mm_or_si128(_mm_slli_epi32(rb, 16), _mm_srli_epi32(rb, 16)));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dstRow + x), swapped);
+        }
+
+        for (; x < size.x; x++) {
+            uint32_t p = srcRow[x];
+            dstRow[x] = (p & 0xFF00FF00u) | ((p & 0x00FF0000u) >> 16) | ((p & 0x000000FFu) << 16);
+        }
+
+        src += inStride;
+        dst += outStride;
+    }
+#else
     for (int32_t y = size.y; y; y--) {
         for (int32_t x = 0; x < size.x; x++) {
             dst[x * 4 + 3] = src[x * 4 + 3];
@@ -158,6 +205,7 @@ static void Blit_Argb8888_Abgr8888(const C2iVector& size, const void* in, uint32
         src += inStride;
         dst += outStride;
     }
+#endif
 }
 
 // VERIFY: a0aa5e63 auto
@@ -166,6 +214,35 @@ static void Blit_Argb8888_Argb8888_A1(const C2iVector& size, const void* in, uin
     const uint8_t* src = static_cast<const uint8_t*>(in);
     uint8_t* dst = static_cast<uint8_t*>(out);
 
+#ifdef WOWDECOMP_ARCH_64
+    const __m128i alphaMask = _mm_set1_epi32(static_cast<int32_t>(0xFF000000));
+    const __m128i rgbMask = _mm_set1_epi32(0x00FFFFFF);
+    const __m128i zero = _mm_setzero_si128();
+
+    for (int32_t y = size.y; y; y--) {
+        const uint32_t* srcRow = reinterpret_cast<const uint32_t*>(src);
+        uint32_t* dstRow = reinterpret_cast<uint32_t*>(dst);
+        int32_t x = 0;
+
+        for (; x + 4 <= size.x; x += 4) {
+            __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcRow + x));
+            __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dstRow + x));
+            __m128i noAlpha = _mm_cmpeq_epi32(_mm_and_si128(s, alphaMask), zero);
+            __m128i writeMask = _mm_andnot_si128(noAlpha, rgbMask);
+            __m128i res = _mm_or_si128(_mm_and_si128(s, writeMask), _mm_andnot_si128(writeMask, d));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dstRow + x), res);
+        }
+
+        for (; x < size.x; x++) {
+            if (srcRow[x] & 0xFF000000) {
+                dstRow[x] ^= (dstRow[x] ^ srcRow[x]) & 0x00FFFFFF;
+            }
+        }
+
+        src += inStride;
+        dst += outStride;
+    }
+#else
     for (int32_t y = size.y; y; y--) {
         const uint32_t* srcRow = reinterpret_cast<const uint32_t*>(src);
         uint32_t* dstRow = reinterpret_cast<uint32_t*>(dst);
@@ -179,6 +256,7 @@ static void Blit_Argb8888_Argb8888_A1(const C2iVector& size, const void* in, uin
         src += inStride;
         dst += outStride;
     }
+#endif
 }
 
 // VERIFY: 66b1bee5 auto
@@ -460,6 +538,48 @@ static void Blit_Argb8888_Argb8888_A8(const C2iVector& size, const void* in, uin
     const uint8_t* src = static_cast<const uint8_t*>(in);
     uint8_t* dst = static_cast<uint8_t*>(out);
 
+#ifdef WOWDECOMP_ARCH_64
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i v255 = _mm_set1_epi16(255);
+    const __m128i byteMask = _mm_set1_epi16(0x00FF);
+    const __m128i alphaMask = _mm_set1_epi32(static_cast<int32_t>(0xFF000000));
+    const __m128i rgbMask = _mm_set1_epi32(0x00FFFFFF);
+
+    auto blendHalf = [v255, byteMask](__m128i s16, __m128i d16) -> __m128i {
+        __m128i a = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s16, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+        __m128i eq255 = _mm_cmpeq_epi16(a, v255);
+        __m128i diff = _mm_sub_epi16(s16, d16);
+        __m128i delta = _mm_srli_epi16(_mm_mullo_epi16(diff, a), 8);
+        __m128i interp = _mm_add_epi16(d16, delta);
+        __m128i res = _mm_or_si128(_mm_and_si128(eq255, s16), _mm_andnot_si128(eq255, interp));
+        return _mm_and_si128(res, byteMask);
+    };
+
+    for (int32_t y = size.y; y; y--) {
+        const CImVector* srcRow = reinterpret_cast<const CImVector*>(src);
+        CImVector* dstRow = reinterpret_cast<CImVector*>(dst);
+        int32_t x = 0;
+
+        for (; x + 4 <= size.x; x += 4) {
+            __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcRow + x));
+            __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dstRow + x));
+            __m128i lo = blendHalf(_mm_unpacklo_epi8(s, zero), _mm_unpacklo_epi8(d, zero));
+            __m128i hi = blendHalf(_mm_unpackhi_epi8(s, zero), _mm_unpackhi_epi8(d, zero));
+            __m128i packed = _mm_packus_epi16(lo, hi);
+            __m128i outPx = _mm_or_si128(_mm_and_si128(packed, rgbMask), _mm_and_si128(d, alphaMask));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dstRow + x), outPx);
+        }
+
+        for (; x < size.x; x++) {
+            if (srcRow[x].a) {
+                dstRow[x].InterpColor(srcRow[x].a, &srcRow[x]);
+            }
+        }
+
+        src += inStride;
+        dst += outStride;
+    }
+#else
     for (int32_t y = size.y; y; y--) {
         const CImVector* srcRow = reinterpret_cast<const CImVector*>(src);
         CImVector* dstRow = reinterpret_cast<CImVector*>(dst);
@@ -473,6 +593,7 @@ static void Blit_Argb8888_Argb8888_A8(const C2iVector& size, const void* in, uin
         src += inStride;
         dst += outStride;
     }
+#endif
 }
 
 // VERIFY: de295cdd auto
@@ -481,9 +602,131 @@ static void Blit_generic16_generic16(const C2iVector& size, const void* in, uint
     CopyGeneric16(size, in, inStride, out, outStride);
 }
 
+#ifdef WOWDECOMP_ARCH_64
+template <typename AlphaFn>
+static inline void Dxt3DecodeBlockImImpl(const Dxt3Block* block, CImVector** rows, const DxtRect& rect, AlphaFn&& alphaFn) {
+    CImVector colors[4];
+    DxtMakeTable(&block->m_color, colors);
+
+    for (uint32_t y = rect.top; y <= rect.bottom; y++) {
+        uint32_t colorBits = block->m_color.m_indices[y] >> (DxtColorBlock::BPP * rect.left);
+        uint32_t alphaBits = block->m_alpha[y] >> (4 * rect.left);
+
+        for (uint32_t x = rect.left; x <= rect.right; x++) {
+            uint8_t a = alphaFn(alphaBits & 0xF);
+            alphaBits >>= 4;
+
+            CImVector& pixel = rows[y][x];
+            pixel.a = a;
+            pixel.r = colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK].r;
+            pixel.g = colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK].g;
+            pixel.b = colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK].b;
+            colorBits >>= DxtColorBlock::BPP;
+        }
+
+        rows[y] += rect.width;
+    }
+}
+
+template <typename AlphaFn>
+static inline void Dxt3DecodeBlock4444Impl(const Dxt3Block* block, CArgb4444** rows, const DxtRect& rect, AlphaFn&& alphaFn) {
+    CArgb4444 colors[4];
+    DxtMakeTable(&block->m_color, colors);
+
+    for (uint32_t y = rect.top; y <= rect.bottom; y++) {
+        uint32_t colorBits = block->m_color.m_indices[y] >> (DxtColorBlock::BPP * rect.left);
+        uint32_t alphaBits = block->m_alpha[y] >> (4 * rect.left);
+
+        for (uint32_t x = rect.left; x <= rect.right; x++) {
+            rows[y][x].m_value = static_cast<uint16_t>((alphaFn(alphaBits & 0xF) << 12) | (colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK].m_value & 0xFFF));
+            colorBits >>= DxtColorBlock::BPP;
+            alphaBits >>= 4;
+        }
+
+        rows[y] += rect.width;
+    }
+}
+
+static inline uint64_t LoadDxt5AlphaBits(const uint8_t* alphaIndices) {
+    uint32_t lo;
+    uint16_t hi;
+    memcpy(&lo, alphaIndices, 4);
+    memcpy(&hi, alphaIndices + 4, 2);
+    return static_cast<uint64_t>(lo) | (static_cast<uint64_t>(hi) << 32);
+}
+
+template <typename AlphaFn>
+static inline void Dxt5DecodeBlockImImpl(const Dxt5Block* block, CImVector** rows, const DxtRect& rect, AlphaFn&& alphaFn) {
+    CImVector colors[4];
+    DxtMakeTable(&block->m_color, colors);
+
+    uint8_t alphas[8];
+    alphas[0] = block->m_alpha[0];
+    alphas[1] = block->m_alpha[1];
+    Dxt5AlphaTable(alphas);
+
+    uint64_t rowAlpha = LoadDxt5AlphaBits(block->m_alphaIndices) >> (3 * (rect.left + 4 * rect.top));
+
+    for (uint32_t y = rect.top; y <= rect.bottom; y++) {
+        uint64_t alphaBits = rowAlpha;
+        uint32_t colorBits = block->m_color.m_indices[y] >> (DxtColorBlock::BPP * rect.left);
+
+        for (uint32_t x = rect.left; x <= rect.right; x++) {
+            const CImVector& color = colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK];
+            uint8_t a = alphaFn(alphas[alphaBits & 7]);
+            alphaBits >>= 3;
+            colorBits >>= DxtColorBlock::BPP;
+
+            CImVector& pixel = rows[y][x];
+            pixel.a = a;
+            pixel.r = color.r;
+            pixel.g = color.g;
+            pixel.b = color.b;
+        }
+
+        rowAlpha >>= 12;
+        rows[y] += rect.width;
+    }
+}
+
+template <typename AlphaFn>
+static inline void Dxt5DecodeBlock4444Impl(const Dxt5Block* block, CArgb4444** rows, const DxtRect& rect, AlphaFn&& alphaFn) {
+    CArgb4444 colors[4];
+    DxtMakeTable(&block->m_color, colors);
+
+    uint8_t alphas[8];
+    alphas[0] = block->m_alpha[0];
+    alphas[1] = block->m_alpha[1];
+    Dxt5AlphaTable(alphas);
+
+    uint64_t rowAlpha = LoadDxt5AlphaBits(block->m_alphaIndices) >> (3 * (rect.left + 4 * rect.top));
+
+    for (uint32_t y = rect.top; y <= rect.bottom; y++) {
+        uint64_t alphaBits = rowAlpha;
+        uint32_t colorBits = block->m_color.m_indices[y] >> (DxtColorBlock::BPP * rect.left);
+
+        for (uint32_t x = rect.left; x <= rect.right; x++) {
+            rows[y][x].m_value = static_cast<uint16_t>((alphaFn(alphas[alphaBits & 7]) << 12) | (colors[colorBits & DxtColorBlock::PIXEL_LSB_MASK].m_value & 0xFFF));
+            colorBits >>= DxtColorBlock::BPP;
+            alphaBits >>= 3;
+        }
+
+        rowAlpha >>= 12;
+        rows[y] += rect.width;
+    }
+}
+#endif
+
 // VERIFY: 1d7e740e manual
 // OFFSET: 0x006ACD80
 void DxtDecodeBlock(const Dxt3Block* block, CImVector** rows, const DxtRect& rect, uint8_t (*alpha)(uint32_t)) {
+#ifdef WOWDECOMP_ARCH_64
+    if (alpha == Dxt3A8) {
+        Dxt3DecodeBlockImImpl(block, rows, rect, [](uint32_t a) -> uint8_t { return static_cast<uint8_t>(a << 4); });
+    } else {
+        Dxt3DecodeBlockImImpl(block, rows, rect, alpha);
+    }
+#else
     // STATIC: 0x00C6082C
     static CImVector colors[4];
 
@@ -507,11 +750,19 @@ void DxtDecodeBlock(const Dxt3Block* block, CImVector** rows, const DxtRect& rec
 
         rows[y] += rect.width;
     }
+#endif
 }
 
 // VERIFY: 72a5c086 manual
 // OFFSET: 0x006ACEA0
 void DxtDecodeBlock(const Dxt3Block* block, CArgb4444** rows, const DxtRect& rect, uint8_t (*alpha)(uint32_t)) {
+#ifdef WOWDECOMP_ARCH_64
+    if (alpha == Dxt3A4) {
+        Dxt3DecodeBlock4444Impl(block, rows, rect, [](uint32_t a) -> uint8_t { return static_cast<uint8_t>(a); });
+    } else {
+        Dxt3DecodeBlock4444Impl(block, rows, rect, alpha);
+    }
+#else
     // STATIC: 0x00C60840
     static CArgb4444 colors[4];
 
@@ -529,11 +780,19 @@ void DxtDecodeBlock(const Dxt3Block* block, CArgb4444** rows, const DxtRect& rec
 
         rows[y] += rect.width;
     }
+#endif
 }
 
 // VERIFY: d8b4df81 manual
 // OFFSET: 0x006ACF90
 void DxtDecodeBlock(const Dxt5Block* block, CImVector** rows, const DxtRect& rect, uint8_t (*alpha)(uint32_t)) {
+#ifdef WOWDECOMP_ARCH_64
+    if (alpha == Dxt5A8) {
+        Dxt5DecodeBlockImImpl(block, rows, rect, [](uint32_t a) -> uint8_t { return static_cast<uint8_t>(a); });
+    } else {
+        Dxt5DecodeBlockImImpl(block, rows, rect, alpha);
+    }
+#else
     // STATIC: 0x00C6084C
     static CImVector colors[4];
 
@@ -567,11 +826,19 @@ void DxtDecodeBlock(const Dxt5Block* block, CImVector** rows, const DxtRect& rec
         rowBit += 12;
         rows[y] += rect.width;
     }
+#endif
 }
 
 // VERIFY: bd20ea45 auto
 // OFFSET: 0x006AD0E0
 void DxtDecodeBlock(const Dxt5Block* block, CArgb4444** rows, const DxtRect& rect, uint8_t (*alpha)(uint32_t)) {
+#ifdef WOWDECOMP_ARCH_64
+    if (alpha == Dxt5A4) {
+        Dxt5DecodeBlock4444Impl(block, rows, rect, [](uint32_t a) -> uint8_t { return static_cast<uint8_t>(a >> 4); });
+    } else {
+        Dxt5DecodeBlock4444Impl(block, rows, rect, alpha);
+    }
+#else
     // STATIC: 0x00C60860
     static CArgb4444 colors[4];
 
@@ -598,13 +865,18 @@ void DxtDecodeBlock(const Dxt5Block* block, CArgb4444** rows, const DxtRect& rec
         rowBit += 12;
         rows[y] += rect.width;
     }
+#endif
 }
 
 // VERIFY: 3ccf618a manual
 // OFFSET: 0x006AD220
 void DxtDecodeBlock(const Dxt1Block* block, CRgb565** rows, const DxtRect& rect) {
+#ifdef WOWDECOMP_ARCH_64
+    CRgb565 colors[4];
+#else
     // STATIC: 0x00C6086C
     static CRgb565 colors[4];
+#endif
 
     DxtMakeTableAlpha(&block->m_color, colors);
 
@@ -623,8 +895,12 @@ void DxtDecodeBlock(const Dxt1Block* block, CRgb565** rows, const DxtRect& rect)
 // VERIFY: 67147bef manual
 // OFFSET: 0x006AD2D0
 void DxtDecodeBlock(const Dxt1Block* block, CArgb1555** rows, const DxtRect& rect) {
+#ifdef WOWDECOMP_ARCH_64
+    CArgb1555 colors[4];
+#else
     // STATIC: 0x00C60878
     static CArgb1555 colors[4];
+#endif
 
     DxtMakeTableAlpha(&block->m_color, colors);
 
@@ -643,8 +919,12 @@ void DxtDecodeBlock(const Dxt1Block* block, CArgb1555** rows, const DxtRect& rec
 // VERIFY: 70602d29 manual
 // OFFSET: 0x006AD380
 void DxtDecodeBlock(const Dxt1Block* block, CImVector** rows, const DxtRect& rect) {
+#ifdef WOWDECOMP_ARCH_64
+    CImVector colors[4];
+#else
     // STATIC: 0x00C60884
     static CImVector colors[4];
+#endif
 
     DxtMakeTableAlpha(&block->m_color, colors);
 
@@ -664,8 +944,10 @@ void DxtDecodeBlock(const Dxt1Block* block, CImVector** rows, const DxtRect& rec
 // OFFSET: [0x006AD440, 0x006AD660, 0x006AD880, 0x006ADAE0, 0x006ADD20, 0x006ADF90, 0x006AE1D0]
 template <class Block, class Pixel>
 void Blit_DxtUnaligned(const C2iVector& size, const Block* in, uint32_t inStride, Pixel* out, uint32_t outStride) {
+#ifndef WOWDECOMP_ARCH_64
     // STATIC: [0x00C608A8, 0x00C608D8, 0x00C60908]
     static Pixel colors[4];
+#endif
 
     int32_t height = size.y;
     bool cube = size.x == 6 * size.y;
@@ -707,8 +989,10 @@ void Blit_DxtUnaligned(const C2iVector& size, const Block* in, uint32_t inStride
 // OFFSET: [0x006AD5B0, 0x006AD7D0, 0x006ADA10, 0x006ADC60, 0x006ADEB0, 0x006AE110, 0x006AE360]
 template <class Block, class Pixel>
 void Blit_Dxt(const C2iVector& size, const Block* in, uint32_t inStride, Pixel* out, uint32_t outStride) {
+#ifndef WOWDECOMP_ARCH_64
     // STATIC: [0x00C608BC, 0x00C608EC, 0x00C6091C]
     static Pixel colors[4];
+#endif
 
     for (int32_t y = 0; y < size.y; y += 4) {
         Pixel* rows[4];

@@ -42,7 +42,18 @@ void TEXTURECACHE::PasteGlyphOutlinedMonochrome(const GLYPHBITMAPDATA& data, uin
     uint32_t thick = this->m_theFace->m_fontFlags & 8;
 
     uint16_t buffer[256 * 36];
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t clearRows = data.m_yStart + data.m_glyphHeight + 2;
+    if (clearRows < this->m_theFace->m_cellHeight + 1) {
+        clearRows = this->m_theFace->m_cellHeight + 1;
+    }
+    if (clearRows > 36) {
+        clearRows = 36;
+    }
+    memset(buffer, 0, sizeof(uint16_t) * 256 * clearRows);
+#else
     memset(buffer, 0, sizeof(buffer));
+#endif
 
     uint32_t yStart = data.m_yStart;
     uint16_t* line = &buffer[256 * yStart + 257];
@@ -187,8 +198,20 @@ void TEXTURECACHE::PasteGlyphOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* d
     uint16_t coverage[256 * 36];
     uint16_t state[256 * 36];
 
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t clearRows = data.m_yStart + data.m_glyphHeight + 2;
+    if (clearRows < this->m_theFace->m_cellHeight + 1) {
+        clearRows = this->m_theFace->m_cellHeight + 1;
+    }
+    if (clearRows > 36) {
+        clearRows = 36;
+    }
+    memset(state, 0, sizeof(uint16_t) * 256 * clearRows);
+    memset(coverage, 0, sizeof(uint16_t) * 256 * clearRows);
+#else
     memset(state, 0, sizeof(state));
     memset(coverage, 0, sizeof(coverage));
+#endif
 
     uint16_t* stateLine = &state[256 * data.m_yStart + 257];
 
@@ -265,7 +288,11 @@ void TEXTURECACHE::PasteGlyphOutlinedAA(const GLYPHBITMAPDATA& data, uint16_t* d
         }
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    memset(alpha, 0, sizeof(uint16_t) * 256 * clearRows);
+#else
     memset(alpha, 0, sizeof(alpha));
+#endif
 
     for (uint32_t y = 0; y < cellHeight; y++) {
         uint32_t row = y << 8;

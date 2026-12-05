@@ -24,6 +24,8 @@ target_link_libraries(XvidDecoder
         ${CMAKE_SOURCE_DIR}/ThirdParty/xvidcore/lib/x64/libxvidcore.lib
 )
 
+target_link_options(XvidDecoder PRIVATE "/INCREMENTAL:NO" "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/DEBUG;/OPT:REF;/OPT:ICF>")
+
 target_compile_options(XvidDecoder
     PRIVATE
         $<$<CONFIG:Debug>:/MD>

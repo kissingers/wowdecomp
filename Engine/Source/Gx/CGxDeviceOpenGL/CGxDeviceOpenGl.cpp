@@ -5000,26 +5000,82 @@ void CGxDeviceOpenGl::IShaderConstantsFlush() {
     ShadowConstants& vertex = CGxDevice::s_shadowConstants[1];
 
     if (vertex.dirtyMin <= vertex.dirtyMax) {
+#ifdef WOWDECOMP_ARCH_64
+        int32_t runStart = -1;
+        int32_t runEnd = -1;
+        constexpr int32_t kMaxGap = 8;
+        const uint32_t wordStart = vertex.dirtyMin >> 6;
+        const uint32_t wordEnd = vertex.dirtyMax >> 6;
+        for (uint32_t w = wordStart; w <= wordEnd; w++) {
+            uint64_t mask = vertex.dirtyMask[w];
+            vertex.dirtyMask[w] = 0;
+            while (mask) {
+                unsigned long bit;
+                _BitScanForward64(&bit, mask);
+                mask &= mask - 1;
+                const int32_t reg = static_cast<int32_t>((w << 6) | bit);
+                if (runStart < 0) {
+                    runStart = reg;
+                    runEnd = reg;
+                } else if (reg - runEnd <= kMaxGap + 1) {
+                    runEnd = reg;
+                } else {
+                    this->IShaderConstantsSend(GxSh_Vertex, static_cast<uint32_t>(runStart), &vertex.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+                    runStart = reg;
+                    runEnd = reg;
+                }
+            }
+        }
+        if (runStart >= 0) {
+            this->IShaderConstantsSend(GxSh_Vertex, static_cast<uint32_t>(runStart), &vertex.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+        }
+#else
         this->IShaderConstantsSend(GxSh_Vertex, vertex.dirtyMin, &vertex.constants[vertex.dirtyMin * 4], vertex.dirtyMax - vertex.dirtyMin + 1);
+#endif
     }
 
     vertex.dirtyMin = 255;
     vertex.dirtyMax = 0;
-#ifdef WOWDECOMP_ARCH_64
-    memset(vertex.dirtyMask, 0, sizeof(vertex.dirtyMask));
-#endif
 
     ShadowConstants& pixel = CGxDevice::s_shadowConstants[0];
 
     if (pixel.dirtyMin <= pixel.dirtyMax) {
+#ifdef WOWDECOMP_ARCH_64
+        int32_t runStart = -1;
+        int32_t runEnd = -1;
+        constexpr int32_t kMaxGap = 8;
+        const uint32_t wordStart = pixel.dirtyMin >> 6;
+        const uint32_t wordEnd = pixel.dirtyMax >> 6;
+        for (uint32_t w = wordStart; w <= wordEnd; w++) {
+            uint64_t mask = pixel.dirtyMask[w];
+            pixel.dirtyMask[w] = 0;
+            while (mask) {
+                unsigned long bit;
+                _BitScanForward64(&bit, mask);
+                mask &= mask - 1;
+                const int32_t reg = static_cast<int32_t>((w << 6) | bit);
+                if (runStart < 0) {
+                    runStart = reg;
+                    runEnd = reg;
+                } else if (reg - runEnd <= kMaxGap + 1) {
+                    runEnd = reg;
+                } else {
+                    this->IShaderConstantsSend(GxSh_Pixel, static_cast<uint32_t>(runStart), &pixel.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+                    runStart = reg;
+                    runEnd = reg;
+                }
+            }
+        }
+        if (runStart >= 0) {
+            this->IShaderConstantsSend(GxSh_Pixel, static_cast<uint32_t>(runStart), &pixel.constants[runStart * 4], static_cast<uint32_t>(runEnd - runStart + 1));
+        }
+#else
         this->IShaderConstantsSend(GxSh_Pixel, pixel.dirtyMin, &pixel.constants[pixel.dirtyMin * 4], pixel.dirtyMax - pixel.dirtyMin + 1);
+#endif
     }
 
     pixel.dirtyMax = 0;
     pixel.dirtyMin = 255;
-#ifdef WOWDECOMP_ARCH_64
-    memset(pixel.dirtyMask, 0, sizeof(pixel.dirtyMask));
-#endif
 }
 
 // VERIFY: 92b58809 auto

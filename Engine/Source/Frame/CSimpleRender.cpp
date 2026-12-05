@@ -475,6 +475,21 @@ static char* LanguageRule4(const char* text) {
 // VERIFY: 44de3423 manual
 // OFFSET: 0x00482110
 const char* LanguageProcess(const char* text) {
+#if defined(WOWDECOMP_ARCH_64)
+    size_t len = SStrLen(text);
+    if (len > sizeof(s_languageBuffer)) {
+        memcpy(s_languageBuffer, text, sizeof(s_languageBuffer));
+        s_languageBuffer[sizeof(s_languageBuffer) - 3] = 0;
+        s_languageBuffer[sizeof(s_languageBuffer) - 2] = 0;
+        s_languageBuffer[sizeof(s_languageBuffer) - 1] = 0;
+        text = s_languageBuffer;
+        len = sizeof(s_languageBuffer);
+    }
+
+    if (!memchr(text, '|', len)) {
+        return text;
+    }
+#else
     if (SStrLen(text) > sizeof(s_languageBuffer)) {
         memcpy(s_languageBuffer, text, sizeof(s_languageBuffer));
         s_languageBuffer[sizeof(s_languageBuffer) - 3] = 0;
@@ -482,6 +497,7 @@ const char* LanguageProcess(const char* text) {
         s_languageBuffer[sizeof(s_languageBuffer) - 1] = 0;
         text = s_languageBuffer;
     }
+#endif
 
     for (;;) {
         const uint8_t* src = reinterpret_cast<const uint8_t*>(text);
@@ -749,6 +765,79 @@ void CSimpleRender::DrawBatch(CRenderBatch* batch) {
                 continue;
             }
 
+#if defined(WOWDECOMP_ARCH_64)
+            const uint32_t posCount = mesh->m_posCount;
+            const C3Vector* positions = mesh->m_position;
+            const C2Vector* texCoords = mesh->m_texCoord;
+            const CImVector* meshColor = mesh->m_color;
+            const uint32_t colorCount = mesh->m_colorCount;
+
+            if (posCount == 4 && mesh->m_idxCount == 6 && !mesh->m_onAtlas) {
+                for (uint32_t v = 0; v < 4; v++) {
+                    vertices[v].p = positions[v];
+                    if (meshColor) {
+                        CImVector color = meshColor[(v * colorCount) >> 2];
+                        GxFormatColor(color);
+                        vertices[v].c = color;
+                    } else {
+                        vertices[v].c = { 0xFF, 0xFF, 0xFF, 0xFF };
+                    }
+                    vertices[v].tc = texCoords[v];
+                }
+                vertices += 4;
+                const uint16_t* srcIdx = mesh->m_indices;
+                indices[0] = static_cast<uint16_t>(vertTotal + srcIdx[0]);
+                indices[1] = static_cast<uint16_t>(vertTotal + srcIdx[1]);
+                indices[2] = static_cast<uint16_t>(vertTotal + srcIdx[2]);
+                indices[3] = static_cast<uint16_t>(vertTotal + srcIdx[3]);
+                indices[4] = static_cast<uint16_t>(vertTotal + srcIdx[4]);
+                indices[5] = static_cast<uint16_t>(vertTotal + srcIdx[5]);
+                indices += 6;
+                vertTotal += 4;
+                idxTotal += 6;
+                continue;
+            }
+
+            if (mesh->m_onAtlas) {
+                const float atlasScale = mesh->m_atlasScale;
+                const C2Vector atlasOffset = mesh->m_atlasOffset;
+                for (uint32_t v = 0; v < posCount; v++) {
+                    vertices[v].p = positions[v];
+                    if (meshColor) {
+                        CImVector color = meshColor[(v * colorCount) >> 2];
+                        GxFormatColor(color);
+                        vertices[v].c = color;
+                    } else {
+                        vertices[v].c = { 0xFF, 0xFF, 0xFF, 0xFF };
+                    }
+                    vertices[v].tc.x = atlasScale * texCoords[v].x + atlasOffset.x;
+                    vertices[v].tc.y = atlasScale * texCoords[v].y + atlasOffset.y;
+                }
+            } else {
+                for (uint32_t v = 0; v < posCount; v++) {
+                    vertices[v].p = positions[v];
+                    if (meshColor) {
+                        CImVector color = meshColor[(v * colorCount) >> 2];
+                        GxFormatColor(color);
+                        vertices[v].c = color;
+                    } else {
+                        vertices[v].c = { 0xFF, 0xFF, 0xFF, 0xFF };
+                    }
+                    vertices[v].tc = texCoords[v];
+                }
+            }
+            vertices += posCount;
+
+            const uint32_t idxCount = mesh->m_idxCount;
+            const uint16_t* srcIdx = mesh->m_indices;
+            for (uint32_t j = 0; j < idxCount; j++) {
+                indices[j] = static_cast<uint16_t>(vertTotal + srcIdx[j]);
+            }
+            indices += idxCount;
+
+            vertTotal += posCount;
+            idxTotal += idxCount;
+#else
             for (uint32_t v = 0; v < mesh->m_posCount; v++) {
                 vertices->p = mesh->m_position[v];
 
@@ -782,6 +871,7 @@ void CSimpleRender::DrawBatch(CRenderBatch* batch) {
 
             vertTotal += mesh->m_posCount;
             idxTotal += mesh->m_idxCount;
+#endif
         }
 
         if (idxTotal > 0) {

@@ -4,7 +4,7 @@
 
 // INLINED
 CCritSect::CCritSect() {
-    InitializeCriticalSection(&this->m_critsect);
+    InitializeCriticalSectionEx(&this->m_critsect, 4000, CRITICAL_SECTION_NO_DEBUG_INFO);
 }
 
 // INLINED

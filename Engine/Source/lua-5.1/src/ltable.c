@@ -57,7 +57,36 @@
 ** for some types, it is better to avoid modulus by power of 2, as
 ** they tend to have many 2 factors.
 */
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#include <stdint.h>
+
+static constexpr uint64_t kLuaHashModRecip[27] = {
+  0ULL, 0ULL,
+  (~0ULL / ((1ULL << 2) - 1)) + 1,  (~0ULL / ((1ULL << 3) - 1)) + 1,
+  (~0ULL / ((1ULL << 4) - 1)) + 1,  (~0ULL / ((1ULL << 5) - 1)) + 1,
+  (~0ULL / ((1ULL << 6) - 1)) + 1,  (~0ULL / ((1ULL << 7) - 1)) + 1,
+  (~0ULL / ((1ULL << 8) - 1)) + 1,  (~0ULL / ((1ULL << 9) - 1)) + 1,
+  (~0ULL / ((1ULL << 10) - 1)) + 1, (~0ULL / ((1ULL << 11) - 1)) + 1,
+  (~0ULL / ((1ULL << 12) - 1)) + 1, (~0ULL / ((1ULL << 13) - 1)) + 1,
+  (~0ULL / ((1ULL << 14) - 1)) + 1, (~0ULL / ((1ULL << 15) - 1)) + 1,
+  (~0ULL / ((1ULL << 16) - 1)) + 1, (~0ULL / ((1ULL << 17) - 1)) + 1,
+  (~0ULL / ((1ULL << 18) - 1)) + 1, (~0ULL / ((1ULL << 19) - 1)) + 1,
+  (~0ULL / ((1ULL << 20) - 1)) + 1, (~0ULL / ((1ULL << 21) - 1)) + 1,
+  (~0ULL / ((1ULL << 22) - 1)) + 1, (~0ULL / ((1ULL << 23) - 1)) + 1,
+  (~0ULL / ((1ULL << 24) - 1)) + 1, (~0ULL / ((1ULL << 25) - 1)) + 1,
+  (~0ULL / ((1ULL << 26) - 1)) + 1
+};
+
+static inline Node *hashmod (const Table *t, unsigned int n) {
+  unsigned int lsize = t->lsizenode;
+  unsigned int d = ((1u << lsize) - 1u) | 1u;
+  uint64_t lowbits = kLuaHashModRecip[lsize] * static_cast<uint32_t>(n);
+  return gnode(t, static_cast<unsigned int>(__umulh(lowbits, d)));
+}
+#else
 #define hashmod(t,n)	(gnode(t, ((n) % ((sizenode(t)-1)|1))))
+#endif
 
 
 #define hashpointer(t,p)	hashmod(t, IntPoint(p))
@@ -72,10 +101,17 @@
 
 #define dummynode		(&dummynode_)
 
+#if defined(WOWDECOMP_ARCH_64)
+static const Node dummynode_ = {
+  {{NULL}, NULL, LUA_TNIL},  /* value */
+  {{{NULL}, NULL, LUA_TNIL, 0}}  /* key */
+};
+#else
 static const Node dummynode_ = {
   {{NULL}, LUA_TNIL},  /* value */
   {{{NULL}, LUA_TNIL, NULL}}  /* key */
 };
+#endif
 
 
 /*
@@ -84,6 +120,13 @@ static const Node dummynode_ = {
 // VERIFY: 494a25a9 auto
 // OFFSET: 0x0085BC70
 static Node *hashnum (const Table *t, lua_Number n) {
+#if defined(WOWDECOMP_ARCH_64)
+  n += 1;  /* normalize number (avoid -0) */
+  uint64_t bits;
+  memcpy(&bits, &n, sizeof(bits));
+  unsigned int sum = static_cast<unsigned int>(bits) + static_cast<unsigned int>(bits >> 32);
+  return hashmod(t, sum);
+#else
   unsigned int a[numints];
   int i;
   n += 1;  /* normalize number (avoid -0) */
@@ -91,6 +134,7 @@ static Node *hashnum (const Table *t, lua_Number n) {
   memcpy(a, &n, sizeof(a));
   for (i = 1; i < numints; i++) a[0] += a[i];
   return hashmod(t, a[0]);
+#endif
 }
 
 
@@ -302,7 +346,7 @@ static void setnodevector (lua_State *L, Table *t, int size) {
     t->node = luaM_newvector(L, size, Node);
     for (i=0; i<size; i++) {
       Node *n = gnode(t, i);
-      gnext(n) = NULL;
+      setgnext(n, NULL);
       setnilvalue(key2tval(n));
       setnilvalue(gval(n));
     }
@@ -446,15 +490,20 @@ static TValue *newkey (lua_State *L, Table *t, const TValue *key) {
     if (othern != mp) {  /* is colliding node out of its main position? */
       /* yes; move colliding node into free position */
       while (gnext(othern) != mp) othern = gnext(othern);  /* find previous */
-      gnext(othern) = n;  /* redo the chain with `n' in place of `mp' */
-      *n = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
-      gnext(mp) = NULL;  /* now `mp' is free */
+      setgnext(othern, n);  /* redo the chain with `n' in place of `mp' */
+      *n = *mp;  /* copy colliding node into free pos. */
+#if defined(WOWDECOMP_ARCH_64)
+      if (n->i_key.nk.next) {
+        n->i_key.nk.next += cast_int(mp - n);
+      }
+#endif
+      setgnext(mp, NULL);  /* now `mp' is free */
       setnilvalue(gval(mp));
     }
     else {  /* colliding node is in its own main position */
       /* new node will go into free position */
-      gnext(n) = gnext(mp);  /* chain new position */
-      gnext(mp) = n;
+      setgnext(n, gnext(mp));  /* chain new position */
+      setgnext(mp, n);
       mp = n;
     }
   }

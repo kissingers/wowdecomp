@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <intrin.h>
 #include <windows.h>
 #include "Engine/Source/Storm/Source/SThread.h"
 #include "Engine/Source/Storm/H/storm.h"
@@ -84,6 +85,7 @@ int32_t CInitCritSect::Enter() {
 
     if (!this->m_critsect) {
         while (InterlockedExchange(&this->m_spinLock, 1)) {
+            _mm_pause();
         }
 
         if (!this->m_critsect) {

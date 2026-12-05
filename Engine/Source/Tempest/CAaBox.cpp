@@ -163,6 +163,31 @@ CAaBox CAaBox::Bounding(const C3Vector* points, uint32_t count) {
         return result;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    __m128 minV = _mm_set_ps(0.0f, points[0].z, points[0].y, points[0].x);
+    __m128 maxV = minV;
+
+    uint32_t i = 1;
+    for (; i + 1 < count; i++) {
+        __m128 p = _mm_loadu_ps(&points[i].x);
+        minV = _mm_min_ps(minV, p);
+        maxV = _mm_max_ps(maxV, p);
+    }
+
+    if (i < count) {
+        __m128 p = _mm_set_ps(0.0f, points[i].z, points[i].y, points[i].x);
+        minV = _mm_min_ps(minV, p);
+        maxV = _mm_max_ps(maxV, p);
+    }
+
+    alignas(16) float lo[4];
+    alignas(16) float hi[4];
+    _mm_store_ps(lo, minV);
+    _mm_store_ps(hi, maxV);
+    result.b = C3Vector(lo[0], lo[1], lo[2]);
+    result.t = C3Vector(hi[0], hi[1], hi[2]);
+    return result;
+#else
     result.b = points[0];
     result.t = points[0];
 
@@ -195,6 +220,7 @@ CAaBox CAaBox::Bounding(const C3Vector* points, uint32_t count) {
     }
 
     return result;
+#endif
 }
 
 // VERIFY: 0a872e55 auto

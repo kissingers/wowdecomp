@@ -428,6 +428,28 @@ C44Matrix C44Matrix::Inverse(float determinant) const {
 // VERIFY: 8fbe6bb9 manual
 // OFFSET: 0x004C2FC0
 C44Matrix C44Matrix::AffineInverse() const {
+#ifdef WOWDECOMP_ARCH_64
+    __m128 r0 = _mm_loadu_ps(&this->a0);
+    __m128 r1 = _mm_loadu_ps(&this->b0);
+    __m128 r2 = _mm_loadu_ps(&this->c0);
+    __m128 r3 = _mm_setzero_ps();
+    _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+
+    const __m128 signMask = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(0x80000000u)));
+    __m128 negD = _mm_xor_ps(_mm_loadu_ps(&this->d0), signMask);
+    __m128 trans = _mm_mul_ps(r0, _mm_shuffle_ps(negD, negD, _MM_SHUFFLE(0, 0, 0, 0)));
+    trans = _mm_add_ps(trans, _mm_mul_ps(r1, _mm_shuffle_ps(negD, negD, _MM_SHUFFLE(1, 1, 1, 1))));
+    trans = _mm_add_ps(trans, _mm_mul_ps(r2, _mm_shuffle_ps(negD, negD, _MM_SHUFFLE(2, 2, 2, 2))));
+    const __m128 oneW = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+    trans = _mm_or_ps(_mm_and_ps(trans, _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1))), oneW);
+
+    C44Matrix result;
+    _mm_storeu_ps(&result.a0, r0);
+    _mm_storeu_ps(&result.b0, r1);
+    _mm_storeu_ps(&result.c0, r2);
+    _mm_storeu_ps(&result.d0, trans);
+    return result;
+#else
     C33Matrix rotation(*this);
 
     C44Matrix result;
@@ -453,12 +475,13 @@ C44Matrix C44Matrix::AffineInverse() const {
     result.d2 = z * rotation.c2 + y * rotation.c1 + x * rotation.c0;
 
     return result;
+#endif
 }
 
 // VERIFY: 61be4e70 manual
 // OFFSET: 0x004C30A0
 C44Matrix C44Matrix::AffineInverse(float scale) const {
-    if (fabs(scale - 1.0f) < 0.00000095367432f) {
+    if (fabsf(scale - 1.0f) < 0.00000095367432f) {
         return this->AffineInverse();
     }
 
@@ -550,8 +573,8 @@ C44Matrix C44Matrix::RotationAroundY(float angle) {
 // VERIFY: 8c65162a manual
 // OFFSET: 0x004C3290
 C44Matrix C44Matrix::RotationAroundZ(float angle) {
-    float c = cos(angle);
-    float s = sin(angle);
+    float c = cosf(angle);
+    float s = sinf(angle);
 
     C44Matrix result;
     result.a0 = c;
@@ -605,14 +628,14 @@ C44Matrix C44Matrix::Rotation(float angle, const C3Vector& axis, bool normalized
     float z = axis.z;
 
     if (!normalized) {
-        float scale = 1.0f / sqrt(z * z + y * y + x * x);
+        float scale = 1.0f / sqrtf(z * z + y * y + x * x);
         x = x * scale;
         y = y * scale;
         z = z * scale;
     }
 
-    float c = cos(angle);
-    float s = sin(angle);
+    float c = cosf(angle);
+    float s = sinf(angle);
     float t = 1.0f - c;
 
     C44Matrix result;
@@ -635,6 +658,7 @@ C44Matrix C44Matrix::Rotation(float angle, const C3Vector& axis, bool normalized
     return result;
 }
 
+#ifndef WOWDECOMP_ARCH_64
 // VERIFY: 9912ac4c auto
 // OFFSET: 0x0057C2E0
 C3Vector TransformDirection(const C3Vector& v, const C44Matrix& m) {
@@ -644,11 +668,82 @@ C3Vector TransformDirection(const C3Vector& v, const C44Matrix& m) {
     result.z = m.c2 * v.z + m.b2 * v.y + m.a2 * v.x;
     return result;
 }
+#endif
 
 // VERIFY: 80d7997d auto
 // OFFSET: 0x006A43A0
 C44Matrix C44Matrix::Inverse() const {
+#ifdef WOWDECOMP_ARCH_64
+    const __m128 r0 = _mm_loadu_ps(&this->a0);
+    const __m128 r1 = _mm_loadu_ps(&this->b0);
+    const __m128 r2 = _mm_loadu_ps(&this->c0);
+    const __m128 r3 = _mm_loadu_ps(&this->d0);
+
+    // 2x2 sub-determinants of (r2, r3) and (r0, r1): {23, 13, 03, 02}
+    const __m128 cd_l = _mm_shuffle_ps(r2, r2, _MM_SHUFFLE(0, 0, 1, 2));
+    const __m128 cd_r = _mm_shuffle_ps(r3, r3, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 cd_l2 = _mm_shuffle_ps(r3, r3, _MM_SHUFFLE(0, 0, 1, 2));
+    const __m128 cd_r2 = _mm_shuffle_ps(r2, r2, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 det2 = _mm_sub_ps(_mm_mul_ps(cd_l, cd_r), _mm_mul_ps(cd_l2, cd_r2)); // {c2d3-c3d2, c1d3-c3d1, c0d3-c3d0, c0d2-c2d0}
+
+    const __m128 ab_l = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(0, 0, 1, 2));
+    const __m128 ab_r = _mm_shuffle_ps(r1, r1, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 ab_l2 = _mm_shuffle_ps(r1, r1, _MM_SHUFFLE(0, 0, 1, 2));
+    const __m128 ab_r2 = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 det0 = _mm_sub_ps(_mm_mul_ps(ab_l, ab_r), _mm_mul_ps(ab_l2, ab_r2)); // {a2b3-a3b2, a1b3-a3b1, a0b3-a3b0, a0b2-a2b0}
+
+    // Remaining 4 pairs: {det2_12, det2_01, det0_12, det0_01}
+    const __m128 mix_01 = _mm_shuffle_ps(r2, r0, _MM_SHUFFLE(0, 1, 0, 1)); // {c1, c0, a1, a0}
+    const __m128 mix_12 = _mm_shuffle_ps(r3, r1, _MM_SHUFFLE(1, 2, 1, 2)); // {d2, d1, b2, b1}
+    const __m128 mix_21 = _mm_shuffle_ps(r3, r1, _MM_SHUFFLE(0, 1, 0, 1)); // {d1, d0, b1, b0}
+    const __m128 mix_12_2 = _mm_shuffle_ps(r2, r0, _MM_SHUFFLE(1, 2, 1, 2)); // {c2, c1, a2, a1}
+    const __m128 det12_01 = _mm_sub_ps(_mm_mul_ps(mix_01, mix_12), _mm_mul_ps(mix_21, mix_12_2));
+
+    constexpr int32_t kSignBit = static_cast<int32_t>(0x80000000u);
+    const __m128 sEvenNeg = _mm_castsi128_ps(_mm_set_epi32(kSignBit, 0, kSignBit, 0)); // flips lanes 1, 3
+    const __m128 sOddNeg  = _mm_castsi128_ps(_mm_set_epi32(0, kSignBit, 0, kSignBit)); // flips lanes 0, 2
+
+    auto adjCol = [sEvenNeg, sOddNeg](__m128 v, __m128 f0, __m128 f1, __m128 f2, bool neg) -> __m128 {
+        __m128 t0 = _mm_mul_ps(_mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 1)), f0);
+        __m128 t1 = _mm_mul_ps(_mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 2, 2)), f1);
+        __m128 t2 = _mm_mul_ps(_mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 3, 3, 3)), f2);
+        __m128 sum = _mm_add_ps(_mm_sub_ps(t0, t1), t2);
+        return _mm_xor_ps(sum, neg ? sOddNeg : sEvenNeg);
+    };
+
+    const __m128 d2_13_12 = _mm_shuffle_ps(det2, det12_01, _MM_SHUFFLE(0, 0, 1, 1));
+    const __m128 d2_f0 = _mm_shuffle_ps(det2, d2_13_12, _MM_SHUFFLE(2, 0, 0, 0));
+    const __m128 d2_f1_exact = _mm_shuffle_ps(_mm_shuffle_ps(det2, det2, _MM_SHUFFLE(2, 2, 1, 1)), _mm_shuffle_ps(det2, det2, _MM_SHUFFLE(3, 3, 2, 2)), _MM_SHUFFLE(2, 0, 2, 0));
+    const __m128 d2_12_02 = _mm_shuffle_ps(det12_01, det2, _MM_SHUFFLE(3, 3, 0, 0));
+    const __m128 d2_f2_exact = _mm_shuffle_ps(d2_12_02, det12_01, _MM_SHUFFLE(1, 1, 2, 0));
+
+    const __m128 d0_13_12 = _mm_shuffle_ps(det0, det12_01, _MM_SHUFFLE(2, 2, 1, 1));
+    const __m128 d0_f0 = _mm_shuffle_ps(det0, d0_13_12, _MM_SHUFFLE(2, 0, 0, 0));
+    const __m128 d0_f1 = _mm_shuffle_ps(_mm_shuffle_ps(det0, det0, _MM_SHUFFLE(2, 2, 1, 1)), _mm_shuffle_ps(det0, det0, _MM_SHUFFLE(3, 3, 2, 2)), _MM_SHUFFLE(2, 0, 2, 0));
+    const __m128 d0_12_02 = _mm_shuffle_ps(det12_01, det0, _MM_SHUFFLE(3, 3, 2, 2));
+    const __m128 d0_f2 = _mm_shuffle_ps(d0_12_02, det12_01, _MM_SHUFFLE(3, 3, 2, 0));
+
+    __m128 col0 = adjCol(r1, d2_f0, d2_f1_exact, d2_f2_exact, false);
+    __m128 col1 = adjCol(r0, d2_f0, d2_f1_exact, d2_f2_exact, true);
+    __m128 col2 = adjCol(r3, d0_f0, d0_f1, d0_f2, false);
+    __m128 col3 = adjCol(r2, d0_f0, d0_f1, d0_f2, true);
+
+    __m128 dprod = _mm_mul_ps(r0, col0);
+    __m128 dshuf = _mm_shuffle_ps(dprod, dprod, _MM_SHUFFLE(2, 3, 0, 1));
+    __m128 dsum = _mm_add_ps(dprod, dshuf);
+    dsum = _mm_add_ps(dsum, _mm_movehl_ps(dsum, dsum));
+    __m128 invDet = _mm_div_ps(_mm_set1_ps(1.0f), _mm_shuffle_ps(dsum, dsum, 0));
+
+    _MM_TRANSPOSE4_PS(col0, col1, col2, col3);
+    C44Matrix result;
+    _mm_storeu_ps(&result.a0, _mm_mul_ps(col0, invDet));
+    _mm_storeu_ps(&result.b0, _mm_mul_ps(col1, invDet));
+    _mm_storeu_ps(&result.c0, _mm_mul_ps(col2, invDet));
+    _mm_storeu_ps(&result.d0, _mm_mul_ps(col3, invDet));
+    return result;
+#else
     return this->Inverse(this->Determinant());
+#endif
 }
 
 // VERIFY: 158e48ed auto

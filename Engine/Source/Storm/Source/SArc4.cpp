@@ -14,6 +14,25 @@ void SARC4ProcessBuffer(uint8_t* data, uint32_t length, const SARC4Key* inKey, S
     uint8_t y = outKey->m_y;
     uint32_t i = 0;
 
+#if defined(WOWDECOMP_ARCH_64)
+    for (; i + 8 <= length; i += 8) {
+        uint64_t stream = 0;
+        for (uint32_t k = 0; k < 8; k++) {
+            x++;
+            uint8_t sx = state[x];
+            y += sx;
+            uint8_t sy = state[y];
+            state[x] = sy;
+            state[y] = sx;
+            stream |= static_cast<uint64_t>(state[static_cast<uint8_t>(sx + sy)]) << (k * 8);
+        }
+        uint64_t val;
+        memcpy(&val, data + i, 8);
+        val ^= stream;
+        memcpy(data + i, &val, 8);
+    }
+#endif
+
     for (; i < (length & ~3u); i += 4) {
         uint8_t swap;
 
@@ -50,13 +69,13 @@ void SARC4ProcessBuffer(uint8_t* data, uint32_t length, const SARC4Key* inKey, S
 
     for (; i < length; i++) {
         x++;
-        y += state[x];
+        uint8_t sx = state[x];
+        y += sx;
+        uint8_t sy = state[y];
+        state[x] = sy;
+        state[y] = sx;
 
-        uint8_t swap = state[x];
-        state[x] = state[y];
-        state[y] = swap;
-
-        data[i] ^= state[static_cast<uint8_t>(state[x] + state[y])];
+        data[i] ^= state[static_cast<uint8_t>(sx + sy)];
     }
 
     outKey->m_y = y;
@@ -90,6 +109,8 @@ void SARC4PrepareKey(const void* key, uint32_t length, SARC4Key* outKey) {
         outKey->m_state[i] = outKey->m_state[j];
         outKey->m_state[j] = swap;
 
-        keyIndex = (keyIndex + 1) % length;
+        if (++keyIndex == length) {
+            keyIndex = 0;
+        }
     }
 }

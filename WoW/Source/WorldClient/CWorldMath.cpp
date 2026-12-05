@@ -265,7 +265,7 @@ int32_t CWorldMath::PointInPolygon(int32_t count, const C2Vector* points, const 
         }
     }
 
-    *distance = sqrt(nearest);
+    *distance = sqrtf(nearest);
     return inside;
 }
 

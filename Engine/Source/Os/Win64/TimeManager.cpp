@@ -1,6 +1,7 @@
 #if defined(WOWDECOMP_ARCH_64)
 
 #include <cstdint>
+#include <intrin.h>
 #include <windows.h>
 #include <cstdlib>
 #include <new>
@@ -21,6 +22,18 @@ OsTimeManager::TimingMethod OsTimeManager::Calibrate() {
     if (!this->m_performanceFrequency) {
         this->m_timingTestError = 2;
         return SystemMethod1;
+    }
+
+    // Modern x64 CPUs with Invariant TSC (CPUID 0x80000007 EDX bit 8) guarantee synchronized,
+    // monotonic QPC across cores without the 270ms WinXP dual-core drift calibration stall.
+    int cpuInfo[4] = {};
+    __cpuid(cpuInfo, 0x80000000);
+    if (static_cast<uint32_t>(cpuInfo[0]) >= 0x80000007u) {
+        __cpuid(cpuInfo, 0x80000007);
+        if (cpuInfo[3] & (1 << 8)) {
+            this->m_timingTestError = 0;
+            return SystemMethod2;
+        }
     }
 
     HANDLE process = GetCurrentProcess();
@@ -63,7 +76,7 @@ OsTimeManager::TimingMethod OsTimeManager::Calibrate() {
             LARGE_INTEGER count;
             QueryPerformanceCounter(&count);
 
-            if (count.QuadPart <= lastCount) {
+            if (count.QuadPart < lastCount) {
                 this->m_timingTestError = 4;
                 break;
             }
@@ -141,7 +154,7 @@ uint64_t OsTimeManager::Snapshot() {
         case SystemMethod2: {
             LARGE_INTEGER count;
             QueryPerformanceCounter(&count);
-            return static_cast<int64_t>(static_cast<double>(count.QuadPart) * this->m_scaleToMs + this->m_timeBegin);
+            return static_cast<int64_t>(static_cast<double>(count.QuadPart - this->m_qpcOrigin) * this->m_scaleToMs + this->m_timeBegin);
         }
 
         default:
@@ -234,8 +247,15 @@ OsTimeManager::OsTimeManager(OsTimeManager::TimingMethod method) {
     // offset from the clock's own origin is what the field is for.
     //
     // Zeroed first so the Snapshot() call below returns the raw reading rather than an offset one.
+    this->m_qpcOrigin = 0;
     this->m_timeBegin = 0.0;
-    this->m_timeBegin -= static_cast<double>(this->Snapshot());
+    if (calibrated == SystemMethod2) {
+        LARGE_INTEGER startCount;
+        QueryPerformanceCounter(&startCount);
+        this->m_qpcOrigin = startCount.QuadPart;
+    } else {
+        this->m_timeBegin -= static_cast<double>(this->Snapshot());
+    }
 }
 
 // OFFSET: 0x0086AF20

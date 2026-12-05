@@ -608,7 +608,7 @@ void DBCache<NameCache, uint64_t, CHashKeyGUID>::ItemAdded(NameCache* item) {
 // OFFSET: 0x0067A430
 template <>
 void DBCache<NameCache, uint64_t, CHashKeyGUID>::Invalidate(uint64_t key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
         return;
@@ -628,10 +628,10 @@ void DBCache<NameCache, uint64_t, CHashKeyGUID>::Invalidate(uint64_t key) {
 // OFFSET: 0x00680C60
 template <>
 void DBCache<NameCache, uint64_t, CHashKeyGUID>::AddItem(NameCache* item, uint64_t key) {
-    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheHashKey(key), key);
+    DBCACHEHASH* hash = this->m_entries.Ptr(DBCacheTableHash(key), key);
 
     if (!hash) {
-        hash = this->m_entries.New(DBCacheHashKey(key), key, 0, 0);
+        hash = this->m_entries.New(DBCacheTableHash(key), key, 0, 0);
     }
 
     hash->m_dispatching = true;

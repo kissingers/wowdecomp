@@ -1441,7 +1441,7 @@ void CGUnit_C::PreAnimate(CGWorldFrame* frame) {
         PlayerNameTriggerColorUpdate(this->m_nameDesc);
     }
 
-    PlayerNameUpdateDrawCallback(this->m_nameDesc);
+    PlayerNameUpdateDrawCallback(this->m_nameDesc, this);
     this->UpdateModelTint(time);
 
     if (this->m_proceduralFadeStart && static_cast<int32_t>(time - this->m_proceduralFadeDuration - this->m_proceduralFadeStart) >= 0) {
@@ -9199,10 +9199,20 @@ void CGUnit_C::UpdateWorldTransform(float elapsed) {
 
     if (normal.z >= 0.35721236f) {
         C3Vector delta(this->m_groundNormal.x - normal.x, this->m_groundNormal.y - normal.y, this->m_groundNormal.z - normal.z);
+#if defined(WOWDECOMP_ARCH_64)
+        if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f) {
+            // ln(0.0018f) ~= -6.3199686f
+            float decay = expf(elapsed * -6.3199686f);
+            this->m_groundNormal.x = delta.x * decay + normal.x;
+            this->m_groundNormal.y = delta.y * decay + normal.y;
+            this->m_groundNormal.z = delta.z * decay + normal.z;
+        }
+#else
         float decay = pow(0.0018f, elapsed);
         this->m_groundNormal.x = delta.x * decay + normal.x;
         this->m_groundNormal.y = delta.y * decay + normal.y;
         this->m_groundNormal.z = delta.z * decay + normal.z;
+#endif
     }
 
     CM2Model* model = this->GetObjectModel();
@@ -18615,7 +18625,7 @@ void CGUnit_C::AnimEventCallback(CM2Model* model, uint32_t boneId, uint32_t even
         return;
     }
 
-    if (std::isnan(static_cast<double>(position->x)) || std::isnan(static_cast<double>(position->y)) || std::isnan(static_cast<double>(position->z))) {
+    if (std::isnan(position->x) || std::isnan(position->y) || std::isnan(position->z)) {
         unit->GetUnitName(nullptr, 1);
     }
 
@@ -20103,6 +20113,17 @@ CGNamePlateFrame* CGNamePlateFrame::GetNewNameplateFrame(CSimpleFrame* parent) {
 static void NamePlateSort(CGNamePlateFrame* frame) {
     s_namePlates.UnlinkNode(frame);
 
+#if defined(WOWDECOMP_ARCH_64)
+    float distance = NamePlateScreenCenterDistanceSquared(frame->m_position);
+    frame->m_screenDistSq = distance;
+
+    for (CGNamePlateFrame* node = s_namePlates.Head(); node; node = s_namePlates.Next(node)) {
+        if (node->m_screenDistSq <= distance) {
+            s_namePlates.LinkNode(frame, 2, node);
+            return;
+        }
+    }
+#else
     float distance = NamePlateScreenCenterDistanceSquared(frame->m_position);
 
     for (CGNamePlateFrame* node = s_namePlates.Head(); node; node = s_namePlates.Next(node)) {
@@ -20111,6 +20132,7 @@ static void NamePlateSort(CGNamePlateFrame* frame) {
             return;
         }
     }
+#endif
 
     s_namePlates.LinkToTail(frame);
 }
@@ -23474,10 +23496,19 @@ void CGUnit_C::MountTransitionSetCharacterTransform(float elapsed) {
         float dx = this->m_groundNormal.x - normal.x;
         float dy = this->m_groundNormal.y - normal.y;
         float dz = this->m_groundNormal.z - normal.z;
+#if defined(WOWDECOMP_ARCH_64)
+        if (dx != 0.0f || dy != 0.0f || dz != 0.0f) {
+            float decay = expf(elapsed * -6.3199686f);
+            this->m_groundNormal.x = dx * decay + normal.x;
+            this->m_groundNormal.y = dy * decay + normal.y;
+            this->m_groundNormal.z = dz * decay + normal.z;
+        }
+#else
         float decay = static_cast<float>(pow(0.0018f, elapsed));
         this->m_groundNormal.x = dx * decay + normal.x;
         this->m_groundNormal.y = dy * decay + normal.y;
         this->m_groundNormal.z = dz * decay + normal.z;
+#endif
     }
 
     CM2Model* mountModel = this->m_mountTransitionEffect->m_model;

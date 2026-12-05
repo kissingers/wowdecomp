@@ -6,6 +6,10 @@
 #include <cstring>
 #include <new>
 #include <typeinfo>
+#include <type_traits>
+#if defined(WOWDECOMP_ARCH_64)
+#include <intrin.h>
+#endif
 #include "Engine/Source/Storm/H/storm.h"
 
 template <class T>
@@ -141,6 +145,9 @@ class TSGrowableArray : public TSFixedArray<T> {
     uint32_t Add(uint32_t count, const T* data);
     uint32_t Add(uint32_t count, uint32_t incr, const T* data);
     uint32_t CalcChunkSize(uint32_t count);
+#if defined(WOWDECOMP_ARCH_64)
+    uint32_t CalcAllocSize(uint32_t needed);
+#endif
     void GrowToFit(uint32_t index, int32_t zero);
     T* New();
     T* New(const T& source);
@@ -725,8 +732,10 @@ void TSFixedArray<T>::Clear() {
 // OFFSET: [0x004D2E90<CObjectHeap>]
 template <class T>
 void TSFixedArray<T>::ReallocAndClearData(uint32_t count) {
-    for (uint32_t i = 0; i < this->m_count; i++) {
-        this->m_data[i].~T();
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+        for (uint32_t i = 0; i < this->m_count; i++) {
+            this->m_data[i].~T();
+        }
     }
 
     if (count != this->m_count) {
@@ -739,16 +748,26 @@ void TSFixedArray<T>::ReallocAndClearData(uint32_t count) {
 }
 
 // VERIFY: e2efd710 manual
-// OFFSET: [0x00403760<char*>, 0x004037F0<SArchive*>, 0x00408340<DYNAMICELEMENTVERT>, 0x004083F0, 0x00408490, 0x00408D80<int>, 0x004644C0<CHARACTER_INFO>, 0x004657D0<REALM_INFO>, 0x00466910<unsigned int>, 0x0047CCC0<void*>, 0x0047D9F0<SThread*>, 0x0047DA80<EvtContext*>, 0x00480EE0<EvtTimer*>, 0x004827C0<CSimpleBatchedMesh>, 0x00490A80, 0x00493A40<CFrameStrataNode*>, 0x00493AD0<FRAMEPRIORITY*>, 0x00496680, 0x00497970<CSimpleControlPoint*>, 0x00497A00<TSList<SIMPLEANIMNODE, TSGetLink<SIMPLEANIMNODE>>*>, 0x004B7580, 0x004B9990<void (__cdecl*)(void)>, 0x004B9A20<int (__cdecl*)(void)>, 0x004BB060, 0x004BBDA0, 0x004BBF00, 0x004BC060, 0x004BE170, 0x004BEBB0<CBaseManaged*>, 0x004C00B0, 0x004C46C0<C3Vector>, 0x004C4750<float>, 0x004CA380, 0x004CB930<VSOUNDKITDEF*>, 0x004CB9C0<WorldStateZoneSoundOverride*>, 0x004CC360, 0x004CC4C0, 0x004CDB20, 0x004CEA00, 0x004CEAA0, 0x004CEF00, 0x004D0910<IMPACTSOUNDARRAY>, 0x004D2D90<CObjectHeap>, 0x004D34A0<CObjectHeapList>, 0x004D4FF0, 0x004D85A0<char const*>, 0x004DE520<RealmCategory*>, 0x004E0EC0<ChrClassesRec*>, 0x004E25C0<CharacterSelectionDisplay>, 0x004E6660<DictionaryRecord>, 0x004F2FB0, 0x004FCFC0<ChatColorInfo>, 0x004FD050<RaidInstanceInfo>, 0x004FD150, 0x004FFCE0<regex_t>, 0x005014A0<PENDINGUSERLIST>, 0x005023E0, 0x00502540, 0x005026A0, 0x00502800, 0x005034E0<ChatChannel>, 0x00514100<NearestUnitData>, 0x005141A0, 0x0051A2E0<unsigned __int64>, 0x00525720, 0x00525880, 0x00527D10, 0x0052EF00, 0x0053B790<SpellBookSkillInfo*>, 0x0053B820<SpellUsableInfo>, 0x0053EFA0, 0x005436A0<WorldMapLandmarkInfo>, 0x00547C20<WorldMapContinentInfo>, 0x00548640, 0x005489C0, 0x0054EC50<C2iVector>, 0x0054ECF0<C3iVector>, 0x00553220<CGLookingForGroup::LFGEntryInfo>, 0x005532C0, 0x00553350, 0x005533E0, 0x00558710, 0x00558870, 0x0055EAD0, 0x0055EC30, 0x0055ED90, 0x0055EEF0, 0x0055F050, 0x00564CE0<MacroCommand>, 0x00566790, 0x005685D0<CGCommentator::QueueNode>, 0x0056BAD0<CGCommentator::InstanceInfo>, 0x0056BD40<CGCommentator::MapInfo>, 0x0056D780<StationeryInfo*>, 0x0056D810<MailboxMessageInfo*>, 0x00575DC0, 0x00577410, 0x0057C120<POIINFO>, 0x0057C1B0<OBJINFO>, 0x0057E360<C2Vector>, 0x0057E400<unsigned short>, 0x0058E030<QuestPOIPoint>, 0x0058F8F0<CGQuestPOIFrame::QuestPOIRenderData>, 0x005907A0, 0x00590870<TSGrowableArray<TAXIROUTELINE>>, 0x00590920, 0x005909C0<TAXILINE>, 0x00590A60, 0x00591F70, 0x00592180, 0x00592290, 0x00593FC0<TrainerServiceInfo*>, 0x00594050<TrainerSkillLineInfo*>, 0x00599030<CImVector>, 0x0059B150<AuctionItemInfo>, 0x0059B1F0<OutbidItemInfo*>, 0x005A2AF0, 0x005A46F0, 0x005B49B0, 0x005B4B10, 0x005B8C80<CalendarDayEvent*>, 0x005BDF60, 0x005BE0C0, 0x005C58D0<TalentTabInfo*>, 0x005C5960<TalentGroupTier_C*>, 0x005C6C60, 0x005C6DC0, 0x005C9080<TalentGroupTab_C>, 0x005CA3D0<GuildMemberInfo*>, 0x005CD240<SkillLineInfo*>, 0x005CD2D0<SkillTypeInfo*>, 0x005CEB50<PetitionSignerInfo>, 0x005CFFB0, 0x005D0080, 0x005D0110, 0x005D2360, 0x005D3260, 0x005DA3F0<TradeSkillInfo*>, 0x005DA480<TradeSkillSubClassInfo*>, 0x005DA510, 0x005E6E40, 0x005E7940, 0x005ED620<ENCOUNTER_UNIT>, 0x005EEB80<MacroSubstring>, 0x005F0240, 0x005F0440<MacroCondition>, 0x005F1420<EventInviteInfo*>, 0x005F39B0, 0x005F4E30, 0x005F5020, 0x005F5180, 0x005F52E0, 0x005FC9C0, 0x005FEF70<CFacet>, 0x0060A1C0<UniqueSignal>, 0x0060A260<VehicleUIIndSeatRec*>, 0x006152E0<CRect>, 0x006169A0, 0x00616C20, 0x00617280, 0x006173E0, 0x00617540, 0x0061BD20<CSimpleFontString*>, 0x0061BDB0<FrameStackInfo>, 0x00634790, 0x00634820, 0x00669EB0, 0x0066CD10, 0x0066CE70, 0x0066CFD0, 0x0066D130, 0x0066D290, 0x0066D3F0, 0x0066D550, 0x0066D6B0, 0x0066D810, 0x0066D970, 0x0066DAD0, 0x0066DC30, 0x0066DD90, 0x0066DEF0, 0x0066E050, 0x00681800<GxDrawListEntry>, 0x006822B0<CGxFormat>, 0x00683760<CGxAppRenderState>, 0x00683810<CGxStateBom>, 0x006838B0<CGxPushedRenderState>, 0x00683960<enum EGxRenderState>, 0x00688040, 0x00689F90<CGxMonitorMode>, 0x006A54A0<CGxDeviceD3d::GxVertexDecl>, 0x006A9440<CGxDeviceD3d9Ex::GxVertexDecl>, 0x006B1EF0<Grunt::CdKey::Info>, 0x006BA590, 0x006BBBE0, 0x006C26E0, 0x006C2840, 0x006C4210<VERT>, 0x006C4E20, 0x006C5EE0<GXUFONTHYPERLINKINFO>, 0x006C5F80<GXUEMBEDDEDTEXTUREINFO>, 0x006C6020<GRADIENTINFO>, 0x006C8220, 0x006C9DF0<TEXTURECACHEROW>, 0x006CF4A0<InitialSpellStruct>, 0x006CF540<GUILDUPDATETIMESTAMP>, 0x006CF5E0<ITEMSWAP>, 0x006E4BF0, 0x006E4D50, 0x006F2120, 0x006F2280, 0x006F23E0, 0x006F2540, 0x006F26A0, 0x006F2800, 0x006F2960, 0x006FECD0<SpellCastTargetPoint>, 0x00709580, 0x007096E0, 0x00716260<DelayedSpellVisualKit>, 0x00716300<AuraData>, 0x007163B0<SortedAuraInfo>, 0x0072FE60, 0x00746400<DEATTHUDSOUNDINFO>, 0x00747C10<CVehiclePassenger_C*>, 0x00747CA0<VehiclePassengerRescueTransition>, 0x007583D0<SimpleScriptFunction>, 0x00767490, 0x00768460, 0x00769D80<void (__cdecl*)(enum OPTION_PAGE)>, 0x0076D060, 0x007760A0<_SOURCE>, 0x00776950, 0x00786B90<Mists::Mist>, 0x00790250<CMapObjDefGroup*>, 0x007902E0<CGxVertexPCT0T1>, 0x00790370, 0x007917D0<CGxVertexPC>, 0x00791870<CPortalView>, 0x0079B370, 0x0079BA30<World::LiquidQueryResult>, 0x0079D510<CWaterRipple>, 0x0079F650<CGxVertexPT0T1>, 0x007A01C0<CMapFootprintTexture>, 0x007B0370, 0x007B0D60<CDetailDoodadInstAdd>, 0x007B0DF0<CDetailDoodadData*>, 0x007B0E80<CGxBuf*>, 0x007B4F10<CMapLight*>, 0x007BA120<CMapChunkBufBlock>, 0x007BDFE0, 0x007BE140, 0x007C30B0<CMapAreaTexture>, 0x007CC020, 0x007CCBE0<C4Plane>, 0x007CCC80<CClipVolume>, 0x007CDEC0<CChunkLiquid*>, 0x007DBB10<ComSatCallback>, 0x007DBBC0<ComSatEvent>, 0x007DD0A0, 0x007DD200, 0x007E0050, 0x007E6600, 0x007E7FF0<FFX::Pass*>, 0x007EBEA0, 0x007ECFF0<DayNight::AreaLightOverride>, 0x007F1F80, 0x007F3BF0<AreaPOIRec*>, 0x007F3D70<POIDIRECTIONDATA>, 0x007F4CF0, 0x007F78F0, 0x007F79C0, 0x007F8E30<ShipPathLeg>, 0x007F9F80<LightningObject::Bolt>, 0x007FA020, 0x007FA0B0, 0x00804830, 0x00804990, 0x00810370<SkillLineLinkInfo>, 0x00810500, 0x00810660, 0x008107C0, 0x008128D0, 0x00812A30, 0x00814800<CXMLAttribute>, 0x008196A0, 0x0081A2F0, 0x0081CDC0<M2Element>, 0x00824660<CRibbonMat>, 0x00824700<M2ModelCallback>, 0x00848890<CHATMESSAGE>, 0x0084B140, 0x0084B2A0, 0x008555E0<MemChunk*>, 0x0086D0E0<OsIMECandidate>, 0x0086E8E0, 0x008704B0<W32Joystick>, 0x00876370, 0x00878E90<SEDriverInfo>, 0x00878F30<SEChannelGroup>, 0x0087AEB0, 0x00887490<ComSat::Sound::OutputChannel*>, 0x008A17D0<Liquid::CMaterialSettings*>, 0x008A1860<Liquid::IMaterial*>, 0x008A18F0<Liquid::CInstance*>, 0x00959260<CEzLcdPage*>, 0x0095E2C0<MOVIECAPTION>, 0x009633C0, 0x00967E50<MessageData>, 0x00967EF0<CSimpleMessageFrameLine>, 0x009690F0<CSimpleMessageScrollFrameLine>, 0x00969540<CSimpleMessageScrollFrameDisplayNode>, 0x00978EC0<CParticle2>, 0x0097BBE0<CParticle2_Model>, 0x0097F650, 0x00980EE0<CParticleEmitter2*>, 0x009A80F0<GxuSceneObject*>, 0x009A8D50<LightningJoint>, 0x009A8DF0<CLightning*>, 0x0040A800, 0x008C64B0, 0x008C6550]
+// OFFSET: [0x00403760<char*>, ...]
 template <class T>
 void TSFixedArray<T>::ReallocData(uint32_t count) {
     T* olddata = this->m_data;
 
-    for (uint32_t i = count; i < this->m_count; i++) {
-        olddata[i].~T();
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+        for (uint32_t i = count; i < this->m_count; i++) {
+            olddata[i].~T();
+        }
     }
 
     this->m_alloc = count;
+
+#if defined(WOWDECOMP_ARCH_64)
+    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>) {
+        this->m_data = static_cast<T*>(SMemReAlloc(olddata, sizeof(T) * count, this->MemFileName(), this->MemLineNo(), 0));
+        return;
+    }
+#endif
+
     this->m_data = static_cast<T*>(SMemReAlloc(olddata, sizeof(T) * count, this->MemFileName(), this->MemLineNo(), SMEM_FLAG_NOREALLOC));
 
     if (!this->m_data) {
@@ -772,6 +791,16 @@ void TSFixedArray<T>::ReallocData(uint32_t count) {
 template <class T>
 void TSFixedArray<T>::Set(uint32_t count, const T* data) {
     this->ReallocAndClearData(count);
+
+#if defined(WOWDECOMP_ARCH_64)
+    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>) {
+        if (count) {
+            memcpy(this->m_data, data, sizeof(T) * count);
+        }
+        this->m_count = count;
+        return;
+    }
+#endif
 
     for (uint32_t i = 0; i < count; i++) {
         new (&this->m_data[i]) T(data[i]);
@@ -815,6 +844,34 @@ TSGrowableArray<T>::TSGrowableArray() {
     this->m_chunk = 0;
 }
 
+#if defined(WOWDECOMP_ARCH_64)
+template <class T>
+uint32_t TSGrowableArray<T>::CalcAllocSize(uint32_t needed) {
+    if (this->m_chunk) {
+        uint32_t chunk = this->m_chunk;
+        if ((chunk & (chunk - 1)) == 0) {
+            uint32_t mask = chunk - 1;
+            return (needed + mask) & ~mask;
+        }
+        uint32_t rem = needed % chunk;
+        return rem ? (needed + chunk - rem) : needed;
+    }
+
+    if (this->m_alloc == 0 && needed <= 4u) {
+        return needed <= 1u ? 1u : (needed <= 2u ? 2u : 4u);
+    }
+
+    uint32_t doubled = this->m_alloc ? (this->m_alloc << 1) : 8u;
+    if (doubled >= needed) {
+        return doubled;
+    }
+
+    unsigned long bit = 0;
+    _BitScanReverse(&bit, needed - 1u);
+    return (bit < 31) ? (1u << (bit + 1)) : needed;
+}
+#endif
+
 // VERIFY: d0bba67f manual
 // OFFSET: [0x004BBE20<char>, 0x0057FCB0<C3Vector>, 0x0057FD50<C2Vector>, 0x0057FEA0<unsigned short>, 0x0061F7F0<FrameStackInfo>, 0x006BADD0, 0x006C6550<GXUFONTHYPERLINKINFO>, 0x006C6760<GXUEMBEDDEDTEXTUREINFO>, 0x0071C780<AuraData>, 0x0071C830<SortedAuraInfo>, 0x00723410<int>, 0x00758630<SimpleScriptFunction>, 0x00791EB0<CMapObjDefGroup*>, 0x00791F80<CGxVertexPCT0T1>, 0x007920A0, 0x007940F0<CPortalView>, 0x007A3DB0<CFacet>, 0x007A8E90<CRect>, 0x007CD140<C4Plane>, 0x007CD3F0<CClipVolume>]
 template <class T>
@@ -822,6 +879,9 @@ uint32_t TSGrowableArray<T>::Add(uint32_t count, const T* data) {
     uint32_t newcount = this->m_count + count;
 
     if (newcount > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+        this->ReallocData(this->CalcAllocSize(newcount));
+#else
         uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
 
         if (newcount % chunk) {
@@ -829,7 +889,18 @@ uint32_t TSGrowableArray<T>::Add(uint32_t count, const T* data) {
         }
 
         this->ReallocData(newcount);
+#endif
     }
+
+#if defined(WOWDECOMP_ARCH_64)
+    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>) {
+        if (count) {
+            memcpy(&this->m_data[this->m_count], data, sizeof(T) * count);
+        }
+        this->m_count += count;
+        return this->m_count - count;
+    }
+#endif
 
     T* element = &this->m_data[this->m_count];
     T* end = element + count;
@@ -850,6 +921,9 @@ uint32_t TSGrowableArray<T>::Add(uint32_t count, uint32_t incr, const T* data) {
     uint32_t newcount = this->m_count + count;
 
     if (newcount > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+        this->ReallocData(this->CalcAllocSize(newcount));
+#else
         uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
 
         if (newcount % chunk) {
@@ -857,6 +931,7 @@ uint32_t TSGrowableArray<T>::Add(uint32_t count, uint32_t incr, const T* data) {
         }
 
         this->ReallocData(newcount);
+#endif
     }
 
     T* element = &this->m_data[this->m_count];
@@ -900,6 +975,9 @@ void TSGrowableArray<T>::GrowToFit(uint32_t index, int32_t zero) {
         uint32_t newcount = index + 1;
 
         if (newcount > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+            this->ReallocData(this->CalcAllocSize(newcount));
+#else
             uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
             uint32_t alloc = newcount;
 
@@ -908,6 +986,7 @@ void TSGrowableArray<T>::GrowToFit(uint32_t index, int32_t zero) {
             }
 
             this->ReallocData(alloc);
+#endif
         }
 
         if (zero) {
@@ -919,12 +998,15 @@ void TSGrowableArray<T>::GrowToFit(uint32_t index, int32_t zero) {
 }
 
 // VERIFY: 910046a1 auto
-// OFFSET: [0x00405970<char*>, 0x00409410<CLoadingScreenShipInfo<TaxiPathNodeRec>::LOADINGSCREENTAXIPATHINFO>, 0x0047DE50<SThread*>, 0x00498BC0<TSList<SIMPLEANIMNODE, TSGetLink<SIMPLEANIMNODE>>*>, 0x004C69F0<int>, 0x004CEBE0<TEXTEMOTELOOKUP>, 0x004D31E0<CObjectHeap>, 0x004D35C0<CObjectHeapList>, 0x004E3760<CharacterSelectionDisplay>, 0x00500F60, 0x005221D0<NearestUnitData>, 0x00565420<MacroCommand>, 0x00579AD0, 0x0057F670<OBJINFO>, 0x0058FEF0<CGQuestPOIFrame::QuestPOIRenderData>, 0x005916F0<TAXIROUTELINE>, 0x00591890<TAXILINE>, 0x005C6480<TalentGroupTier_C*>, 0x00615660<CRect>, 0x006850E0<CGxPushedRenderState>, 0x00685130, 0x006851D0<C3Vector>, 0x0068A030<CGxFormat>, 0x0068A090<CGxMonitorMode>, 0x006B2A40<Grunt::CdKey::Info>, 0x006DEC70<InitialSpellStruct>, 0x007761E0<_SOURCE>, 0x007CD1D0<C4Plane>, 0x007E6E50, 0x007F0CC0, 0x007F4450<AreaPOIRec*>, 0x00821670<M2Element>, 0x0082DB70<M2ModelCallback>, 0x0086D180<OsIMECandidate>, 0x00870550<W32Joystick>, 0x00879900<SEChannelGroup>, 0x008BFE30, 0x008C6DE0, 0x008C6E60, 0x00968330<MessageData>, 0x00980FB0<CParticleEmitter2*>, 0x00524930, 0x00782490]
+// OFFSET: [0x00405970<char*>, ...]
 template <class T>
 T* TSGrowableArray<T>::New() {
     uint32_t newcount = this->m_count + 1;
 
     if (newcount > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+        this->ReallocData(this->CalcAllocSize(newcount));
+#else
         uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
 
         if (newcount % chunk) {
@@ -932,6 +1014,7 @@ T* TSGrowableArray<T>::New() {
         }
 
         this->ReallocData(newcount);
+#endif
     }
 
     T* element = &this->m_data[this->m_count++];
@@ -940,12 +1023,15 @@ T* TSGrowableArray<T>::New() {
 }
 
 // VERIFY: 864fc686 auto
-// OFFSET: [0x004097A0, 0x00480FD0<unsigned int>, 0x00498B20<CSimpleControlPoint*>, 0x004B9C00, 0x00503130<PENDINGUSERLIST>, 0x0054EFE0<C2iVector>, 0x005D1490, 0x005F2980<EventInviteInfo*>, 0x00614390, 0x00616D10<CTexture*>, 0x00749730<CVehiclePassenger_C*>, 0x0076A1C0, 0x007CEC70<CChunkLiquid*>, 0x007EA1C0<FFX::Pass*>, 0x007FB270, 0x008A1C30<Liquid::CInstance*>, 0x009A9C40<CLightning*>, 0x00723100, 0x007824F0]
+// OFFSET: [0x004097A0, ...]
 template <class T>
 T* TSGrowableArray<T>::New(const T& source) {
     uint32_t newcount = this->m_count + 1;
 
     if (newcount > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+        this->ReallocData(this->CalcAllocSize(newcount));
+#else
         uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
 
         if (newcount % chunk) {
@@ -953,6 +1039,7 @@ T* TSGrowableArray<T>::New(const T& source) {
         }
 
         this->ReallocData(newcount);
+#endif
     }
 
     T* element = &this->m_data[this->m_count++];
@@ -970,22 +1057,29 @@ void TSGrowableArray<T>::Reserve(uint32_t count, int32_t round) {
     }
 
     if (round) {
+#if defined(WOWDECOMP_ARCH_64)
+        newcount = this->CalcAllocSize(newcount);
+#else
         uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(newcount);
 
         if (newcount % chunk) {
             newcount += chunk - newcount % chunk;
         }
+#endif
     }
 
     this->ReallocData(newcount);
 }
 
 // VERIFY: aa735f18 auto
-// OFFSET: [0x00409280<DYNAMICELEMENTVERT>, 0x0040AFE0, 0x00481030<unsigned int>, 0x004845F0<CSimpleBatchedMesh>, 0x004920B0, 0x004949C0<FRAMEPRIORITY*>, 0x004969C0, 0x004B8610<CTexture*>, 0x004BB540, 0x004BC4A0, 0x004BC5B0, 0x004BE360, 0x004C05B0, 0x004C4B80, 0x004C4C80, 0x004CABE0, 0x004CC810, 0x004CC920, 0x004CDE60, 0x004CEC60<TEXTEMOTELOOKUP*>, 0x004CF320, 0x004D6640, 0x004D99F0<char const*>, 0x004E1BD0<int>, 0x004F3280, 0x00500EC0<char*>, 0x00500F10<RaidInstanceInfo>, 0x005031B0<PENDINGUSERLIST>, 0x005054F0, 0x00505600, 0x00505710, 0x00505820, 0x00506210<ChatChannel>, 0x00522220<NearestUnitData>, 0x00528700, 0x00528810, 0x00529BC0, 0x0052F1F0, 0x0053F440, 0x005462C0<WorldMapLandmarkInfo>, 0x00548C00, 0x00556D70, 0x00556DC0, 0x005595E0<LFGListParty*>, 0x005596F0, 0x0055FDB0, 0x0055FEC0, 0x0055FFD0, 0x005600E0, 0x005601F0, 0x00565490<MacroCommand>, 0x00567830, 0x0056BC00<CGCommentator::InstanceInfo>, 0x0056BE70, 0x005714D0<MailboxMessageInfo*>, 0x00575FF0, 0x0057F5D0<POIINFO>, 0x0057F6E0<OBJINFO>, 0x0057FDD0<C2Vector>, 0x0057FF20<unsigned short>, 0x0058EC40, 0x00591760<TAXIROUTELINE>, 0x00591910, 0x005923A0, 0x0059DF60<OutbidItemInfo*>, 0x005B5310, 0x005B5420, 0x005BF870, 0x005BF980, 0x005C8310, 0x005C8420, 0x005CC510<GuildMemberInfo*>, 0x005CF530<PetitionSignerInfo>, 0x005D2570, 0x005D5A60, 0x005DCA90, 0x005E72B0, 0x005EFFD0, 0x005F0570, 0x005F0680, 0x005F3ED0, 0x005F5C80, 0x005F5D90, 0x005F5EA0, 0x005FCC60, 0x00603930<CFacet>, 0x006156C0<CRect>, 0x00616CA0<CImVector>, 0x00616D70, 0x00617CE0, 0x00617DF0, 0x00617F00, 0x006700E0, 0x00671CB0, 0x00671DC0, 0x00671ED0, 0x00671FE0, 0x006720F0, 0x00672200, 0x00672310, 0x00672420, 0x00672530, 0x00672640, 0x00672750, 0x00672860, 0x00672970, 0x00672A80, 0x00672B90, 0x00682790<GxDrawListEntry>, 0x00682A40<CGxFormat>, 0x00685180, 0x00685E40<unsigned char>, 0x00688450, 0x0068A0F0<CGxMonitorMode>, 0x006BC250, 0x006C2E60, 0x006C2F70, 0x006C49B0<VERT>, 0x006C59D0, 0x006C65E0<GXUFONTHYPERLINKINFO>, 0x006C6800<GXUEMBEDDEDTEXTUREINFO>, 0x006C6A20<GRADIENTINFO>, 0x006C8410, 0x006DECC0<ITEMSWAP>, 0x006E6920, 0x006E6A30, 0x006F31A0, 0x006F32B0, 0x006F33C0, 0x006F34D0, 0x006F35E0, 0x006F36F0, 0x006F3800, 0x00700CF0<SpellCastTargetPoint>, 0x00709BC0, 0x00709CD0, 0x00723170<DelayedSpellVisualKit>, 0x007233C0<AuraData>, 0x00734800, 0x00767AB0, 0x00768B00, 0x0076D260, 0x00776CF0, 0x00788930<Mists::Mist>, 0x00791F30<CMapObjDefGroup*>, 0x00792010<CGxVertexPCT0T1>, 0x00792130, 0x00793FD0<CGxVertexPC>, 0x00794190<CPortalView>, 0x0079F980<CGxVertexPT0T1>, 0x007A02F0<CMapFootprintTexture>, 0x007B06F0, 0x007B25B0<CDetailDoodadInstAdd>, 0x007B2710<CGxBuf*>, 0x007BA250<CMapChunkBufBlock>, 0x007BE2A0, 0x007BE3B0<CMapObjDef*>, 0x007CD250<C4Plane>, 0x007CD470<CClipVolume>, 0x007DD480, 0x007DD590, 0x007E02E0, 0x007E6EF0, 0x007F2AB0, 0x007F4A70<POIDIRECTIONDATA>, 0x007F4F60, 0x007FB220<LightningObject::Bolt>, 0x008076C0, 0x008077D0, 0x00810BA0, 0x00810CB0, 0x00810DC0, 0x00812D40, 0x00812E50, 0x008149E0<CXMLAttribute>, 0x0081AB60, 0x0082DAC0<CRibbonMat>, 0x0082DBC0<M2ModelCallback>, 0x0084B600, 0x0084B710, 0x0086EED0, 0x008765E0, 0x008798B0<SEDriverInfo>, 0x0087BB70, 0x00968390<MessageData>, 0x00968400<CSimpleMessageFrameLine>, 0x00969800<CSimpleMessageScrollFrameLine>, 0x00969B80<CSimpleMessageScrollFrameDisplayNode>, 0x0097D600<CParticle2>, 0x0097DF90<CParticle2_Model>, 0x00980810<CGxVertexPCT>, 0x007F8FA0<ShipPathLeg>, 0x004E37E0<CharacterSelectionDisplay>]
+// OFFSET: [0x00409280<DYNAMICELEMENTVERT>, ...]
 template <class T>
 void TSGrowableArray<T>::SetCount(uint32_t count) {
     if (count > this->m_count) {
         if (count > this->m_alloc) {
+#if defined(WOWDECOMP_ARCH_64)
+            this->ReallocData(this->CalcAllocSize(count));
+#else
             uint32_t chunk = this->m_chunk ? this->m_chunk : this->CalcChunkSize(count);
             uint32_t alloc = count;
 
@@ -994,14 +1088,17 @@ void TSGrowableArray<T>::SetCount(uint32_t count) {
             }
 
             this->ReallocData(alloc);
+#endif
         }
 
         for (uint32_t i = this->m_count; i < count; i++) {
             new (&this->m_data[i]) T;
         }
     } else if (count < this->m_count) {
-        for (uint32_t i = count; i < this->m_count; i++) {
-            this->m_data[i].~T();
+        if constexpr (!std::is_trivially_destructible_v<T>) {
+            for (uint32_t i = count; i < this->m_count; i++) {
+                this->m_data[i].~T();
+            }
         }
     }
 
@@ -1091,6 +1188,23 @@ template <class T, class TKey>
 void TSHashTable<T, TKey>::GrowListArray(uint32_t newarraysize) {
     uint32_t oldarraysize = this->m_slotmask + 1;
 
+#if defined(WOWDECOMP_ARCH_64)
+    for (uint32_t i = 0; i < oldarraysize; i++) {
+        this->m_slotlistarray[i].UnlinkAll();
+    }
+
+    this->m_slotlistarray.SetCount(newarraysize);
+
+    for (uint32_t i = 0; i < newarraysize; i++) {
+        this->m_slotlistarray[i].ChangeLinkOffset(offsetof(T, m_linktoslot));
+    }
+
+    this->m_slotmask = newarraysize - 1;
+
+    for (T* node = this->m_fulllist.Head(); node; node = this->m_fulllist.Next(node)) {
+        this->m_slotlistarray[node->m_hashval & this->m_slotmask].LinkToTail(node);
+    }
+#else
     TSExplicitList<T> templist;
     templist.ChangeLinkOffset(offsetof(T, m_linktoslot));
 
@@ -1115,6 +1229,7 @@ void TSHashTable<T, TKey>::GrowListArray(uint32_t newarraysize) {
     while ((node = templist.Head()) != nullptr) {
         this->m_slotlistarray[node->m_hashval & this->m_slotmask].LinkToTail(node);
     }
+#endif
 }
 
 // VERIFY: 31469875 manual
@@ -1223,7 +1338,11 @@ T* TSHashTable<T, TKey>::InternalNewNode(uint32_t hashval, size_t extrabytes, ui
 // OFFSET: [0x00492E70<FRAMEATTR, HASHKEY_STRI>, 0x00496ED0<SIMPLEFONT, HASHKEY_STRI>, 0x004B9310<CTexture, HASHKEY_TEXTUREFILE>, 0x004BB9D0<CModelBlob::CHashEntry, HASHKEY_MODELBLOBFILE>, 0x004BD010<ProfileInternal::KEYVALUE, HASHKEY_CONSTSTRI>, 0x004BD0B0<ProfileInternal::SECTION, HASHKEY_CONSTSTRI>, 0x004BE920<FONTHASHOBJ, HASHKEY_STR>, 0x004C0DC0<CTextureBlobTexture, HASHKEY_TEXTUREBLOBFILE>, 0x004CB310<VSOUND_LOOKUP, HASHKEY_NONE>, 0x004CD360<SOUNDKITLOOKUP, HASHKEY_STRI>, 0x004CD400<ZONESOUNDOVERRIDELOOKUP, HASHKEY_STRI>, 0x004CE720<DSP_CHAIN_HEAD_LOOKUP, HASHKEY_STRI>, 0x004CF8F0<FOOTSTEPSNDCACHE, HASHKEY_NONE>, 0x004D69D0<CGObject_C, CHashKeyGUID>, 0x004F3830<CACHEENTRY, HASHKEY_NONE>, 0x00507E10<WORDLIST, HASHKEY_LANGUAGE>, 0x00507EB0<CHATTHROTTLE, HASHKEY_STR>, 0x00507F50<PROFANITYCHECK, HASHKEY_STR>, 0x00507FF0<SPAMCHECK, HASHKEY_STR>, 0x0052A410<SAVEDVARIABLE, HASHKEY_STR>, 0x0052A4B0, 0x0052A550, 0x0052F910<USEABLESTYLE, HASHKEY_NONE>, 0x005405B0<SPELLSBYNAME, HASHKEY_UTF8I>, 0x005493A0<WORLDSTATE, HASHKEY_NONE>, 0x0055AC40<LFGListParty, CHashKeyGUID>, 0x0055ACE0<LFGListPlayer, CHashKeyGUID>, 0x00561DD0<KEYCOMMAND, HASHKEY_STRI>, 0x00561E70<KEYBINDING, HASHKEY_STRI>, 0x00561F10<OVERRIDEKEYBINDING, HASHKEY_STRI>, 0x00561FB0<MODIFIEDCLICK, HASHKEY_STRI>, 0x00562050<CLICKFRAME, HASHKEY_STR>, 0x00567B70<MACRONODE, HASHKEY_NONE>, 0x00576690, 0x00593830<TAXIPATHNODESCLIENT, HASHKEY_NONE>, 0x005B6C50<ACHIEVEMENT, HASHKEY_NONE>, 0x005B6CF0<ACHIEVEMENTCRITERIALIST, HASHKEY_NONE>, 0x005C1EF0, 0x005C1F90<DYNAMICHOLIDAYHASH, HASHKEY_NONE>, 0x005C8E50<TalentGroupItem_C, HASHKEY_NONE>, 0x005C8EF0<TalentGroupTierItem_C, HASHKEY_NONE>, 0x005D2B20<FACTION, HASHKEY_NONE>, 0x005F0D50<MacroConditions, HASHKEY_STR>, 0x005F4440<_BANNEDADDON, HASHKEY_NONE>, 0x005F7060<UIADDON::METADATA, HASHKEY_STRI>, 0x005F7100<ADDONSTATE, HASHKEY_STRI>, 0x005F71A0<UIADDON, HASHKEY_STRI>, 0x005FD220<MOUSELOOKBINDING, HASHKEY_STRI>, 0x006190C0<PLAYERPORTRAIT, CHashKeyGUID>, 0x00619160<UNITPORTRAIT, HASHKEY_DWORD>, 0x00619200<ITEMPORTRAIT, HASHKEY_STRI>, 0x00679240, 0x006793D0, 0x00679470, 0x00679510, 0x006795B0, 0x00679650, 0x006796F0, 0x00679790, 0x00679830, 0x006798D0, 0x00679970, 0x00679A10, 0x00679AB0, 0x00679B50, 0x00679BF0, 0x00679C90, 0x006896C0<CGxShader, HASHKEY_STRI>, 0x006BC8C0<CLightList, HASHKEY_DWORD>, 0x006C3820<CHARCODEDESC, HASHKEY_NONE>, 0x006C38C0<KERNNODE, KERNINGHASHKEY>, 0x006C5D10, 0x006C8980<FACEDATA, HASHKEY_STRI>, 0x006E7900, 0x006E79A0<PROFICIENCYSPELL, HASHKEY_NONE>, 0x006F5A00<OBJ_EFFECT_GROUP_DEF_REF_LIST_LOOKUP, HASHKEY_NONE>, 0x006F5AA0<OBJ_EFFECT_REF_LOOKUP, HASHKEY_NONE>, 0x006F5B40<OBJ_EFFECT_REF_LIST_LOOKUP, HASHKEY_NONE>, 0x006F5BE0<OBJ_EFFECT_DEF_LOOKUP, HASHKEY_NONE>, 0x006F5C80<OBJ_EFFECT_GROUP_DEF_LOOKUP, HASHKEY_NONE>, 0x006F5D80<OBJ_EFFECT_GROUP_LOOKUP, HASHKEY_NONE>, 0x006F5E20<OBJ_EFFECT_PACKAGE_DEF_LOOKUP, HASHKEY_NONE>, 0x0070A710<INVENTORYART, HASHKEY_NONE>, 0x0070A7B0<ITEMBYNAME, HASHKEY_UTF8I>, 0x0073A7F0<UnitThreat, CHashKeyGUID>, 0x00767F20<CVar, HASHKEY_STRI>, 0x00769060<CONSOLECOMMAND, HASHKEY_CONSTSTRI>, 0x0076D6A0<TIMESTAMPSTRUCT, HASHKEY_NONE>, 0x00777380<RGN, HASHKEY_NONE>, 0x007B0BC0<CMapObj, HASHKEY_NONE>, 0x007BE930, 0x007BE9D0<CMapObjDef, HASHKEY_NONE>, 0x007DF2D0<TALKINGPLAYER, CHashKeyGUID>, 0x007DF370<MUTEDPLAYER, CHashKeyGUID>, 0x007E0840<DECLINEDWORD, HASHKEY_CONSTSTR>, 0x007F3020<DayNight::DNOverrideSky, HASHKEY_STRI>, 0x007F5B00, 0x0080C650<ITEMCOOLDOWNHASHNODE, HASHKEY_NONE>, 0x0080C6F0<DESTLOCSPELLCASTINDEXHASHNODE, CHashKeyGUID>, 0x00811D40<RACECLASSINFO, HASHKEY_NONE>, 0x00811DE0<SKILLCOSTSINFO, HASHKEY_NONE>, 0x00811E80<SKILLLINEREC, HASHKEY_SKILLLINE>, 0x00813AA0<HashedNode, HASHKEY_STRI>, 0x00813B40<FrameFactoryNode, HASHKEY_STRI>, 0x0081B550<FrameScript_EventObject, HASHKEY_CONSTSTRI>, 0x0084BEA0<BITMAPBYICON, HASHKEY_NONE>, 0x0084BF40<LCDHANDLE, HASHKEY_CONSTSTRI>, 0x0086F450<OsNet::NETSELSOCKPTR, HASHKEY_NONE>, 0x00876B40<CShaderEffect, HASHKEY_STRI>, 0x0087C670<SOUND_INTERNAL_LOOKUP, HASHKEY_NONE>]
 template <class T, class TKey>
 int32_t TSHashTable<T, TKey>::MonitorFullness(uint32_t slot) {
+#if defined(WOWDECOMP_ARCH_64)
+    if (this->m_slotmask >= 0xFFFF) {
+#else
     if (this->m_slotmask >= 0x1FFF) {
+#endif
         return 0;
     }
 
