@@ -909,7 +909,7 @@ static int32_t Script_GetBattlefieldVehicleInfo(lua_State* L) {
     lua_pushstring(L, unit->GetUnitName(nullptr, true));
     lua_pushboolean(L, (unit->m_unit->m_unitFieldFlags >> 24) & 0x1);
 
-    if (hasType) {
+    if (hasType && static_cast<uint32_t>(vehicle->m_uiLocomotionType) < (sizeof(s_vehicleTypes) / sizeof(s_vehicleTypes[0]))) {
         lua_pushstring(L, s_vehicleTypes[vehicle->m_uiLocomotionType]);
     } else {
         lua_pushnil(L);

@@ -37,6 +37,17 @@ static const char* s_gossipTypes[22] = {
     nullptr,
 };
 
+// Type string for icon bytes this table does not name. The 32-bit build indexed the table
+// without a bound: it sits at 0x00ACEF20 and s_ScriptFunctions follows at 0x00ACEF78, so
+// icon 30 read s_ScriptFunctions[4].m_name and pushed "GetGossipOptions". GossipFrame.lua
+// only skips the frame and auto-selects a lone option when the type is not "gossip", which
+// is how that out-of-range read produced the centred confirmation popup. That overrun cannot
+// be reproduced here, so keep the observable behaviour with a fixed sentinel: it must not be
+// "gossip", and "Interface\\GossipFrame\\unknownGossipIcon" does not exist, matching the
+// missing texture of the original. The nullptr entries above (14, 15, 21) fall through to
+// this as well; pushing nil made FrameXML error while concatenating the icon path.
+static const char* s_gossipUnknownType = "unknown";
+
 // VERIFY: e97b7e00 manual
 // OFFSET: 0x0058A920
 static int32_t Script_GetNumGossipOptions(lua_State* L) {
@@ -75,7 +86,15 @@ static int32_t Script_GetGossipOptions(lua_State* L) {
         if (option && option->m_index >= 0) {
             lua_checkstack(L, 2);
             lua_pushstring(L, option->m_text);
-            const char* type = static_cast<size_t>(option->m_type) < std::size(s_gossipTypes) ? s_gossipTypes[option->m_type] : "gossip";
+            // m_type comes straight from a packet byte, so it can be past the end of the table or hit a nullptr entry.
+            // Unknown values must not become "gossip": FrameXML treats that as "stay in the
+            // gossip frame" instead of auto-selecting the only option.
+            const char* type = s_gossipUnknownType;
+
+            if (static_cast<size_t>(option->m_type) < std::size(s_gossipTypes) && s_gossipTypes[option->m_type]) {
+                type = s_gossipTypes[option->m_type];
+            }
+
             lua_pushstring(L, type);
             count++;
         }

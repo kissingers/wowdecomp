@@ -1980,7 +1980,8 @@ int32_t CGTooltip::SetUnit(const WOWGUID& guid, int32_t showHealth, const WOWGUI
     const char* classification = nullptr;
 
     if (unit) {
-        classification = unit->IsBossMob() ? "BOSS" : s_classificationTokens[unit->GetCreatureClassification()];
+        uint32_t rank = unit->GetCreatureClassification();
+        classification = unit->IsBossMob() ? "BOSS" : (rank < (sizeof(s_classificationTokens) / sizeof(s_classificationTokens[0])) ? s_classificationTokens[rank] : nullptr);
 
         if (unit->m_obj->m_type & TYPE_PLAYER) {
             SStrCopy(type, FrameScript_GetText("PLAYER", -1, GENDER_NOT_APPLICABLE), sizeof(type));
@@ -1991,7 +1992,8 @@ int32_t CGTooltip::SetUnit(const WOWGUID& guid, int32_t showHealth, const WOWGUI
         }
     } else {
         if (creature) {
-            classification = (creature->m_typeFlags & 0x4) ? "BOSS" : s_classificationTokens[creature->m_rank];
+            uint32_t rank = static_cast<uint32_t>(creature->m_rank);
+            classification = (creature->m_typeFlags & 0x4) ? "BOSS" : (rank < (sizeof(s_classificationTokens) / sizeof(s_classificationTokens[0])) ? s_classificationTokens[rank] : nullptr);
         }
 
         if (name) {
@@ -3690,20 +3692,20 @@ int32_t GetEnchantmentConditionText(CGPlayer_C* player, const SpellItemEnchantme
 
         uint8_t leftType = condition->m_ltOperandType[i];
         uint8_t rightType = condition->m_rtOperandType[i];
-        uint32_t leftIndex = s_gemColorIndices[leftType];
+        uint32_t leftIndex = leftType < (sizeof(s_gemColorIndices) / sizeof(s_gemColorIndices[0])) ? static_cast<uint32_t>(s_gemColorIndices[leftType]) : ~0u;
         int32_t left = leftIndex >= 4 ? 0 : player->m_gemCounts[leftIndex];
 
-        if (leftType >= 5) {
+        if (leftType >= (sizeof(s_gemColorTokens) / sizeof(s_gemColorTokens[0])) || !s_gemColorTokens[leftType]) {
             SStrCopy(leftName, FrameScript_GetText("UNKNOWN", -1, GENDER_NOT_APPLICABLE), sizeof(leftName));
         } else {
             FormatString(s_gemColorTokens[leftType], -1, GENDER_NOT_APPLICABLE, leftName, sizeof(leftName));
         }
 
         if (rightType) {
-            uint32_t rightIndex = s_gemColorIndices[rightType];
+            uint32_t rightIndex = rightType < (sizeof(s_gemColorIndices) / sizeof(s_gemColorIndices[0])) ? static_cast<uint32_t>(s_gemColorIndices[rightType]) : ~0u;
             int32_t right = rightIndex >= 4 ? 0 : player->m_gemCounts[rightIndex];
 
-            if (rightType >= 5) {
+            if (rightType >= (sizeof(s_gemColorTokens) / sizeof(s_gemColorTokens[0])) || !s_gemColorTokens[rightType]) {
                 SStrCopy(rightName, FrameScript_GetText("UNKNOWN", -1, GENDER_NOT_APPLICABLE), sizeof(rightName));
             } else {
                 FormatString(s_gemColorTokens[rightType], -1, GENDER_NOT_APPLICABLE, rightName, sizeof(rightName));

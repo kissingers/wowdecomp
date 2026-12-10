@@ -1305,13 +1305,15 @@ int32_t CombatLogEntry::PushEvent(lua_State* L) {
 
     if (this->m_infoFlags & 0x4) {
         lua_checkstack(L, 1);
-        lua_pushstring(L, g_spellMissStrings[this->m_info.m_values[0]]);
+        uint32_t missType = static_cast<uint32_t>(this->m_info.m_values[0]);
+        lua_pushstring(L, missType < (sizeof(g_spellMissStrings) / sizeof(g_spellMissStrings[0])) ? g_spellMissStrings[missType] : g_spellMissStrings[0]);
         count++;
     }
 
     if (this->m_infoFlags & 0x8) {
         lua_checkstack(L, 1);
-        lua_pushstring(L, s_environmentalDamageTypes[this->m_info.m_values[0]]);
+        uint32_t envType = static_cast<uint32_t>(this->m_info.m_values[0]);
+        lua_pushstring(L, envType < (sizeof(s_environmentalDamageTypes) / sizeof(s_environmentalDamageTypes[0])) ? s_environmentalDamageTypes[envType] : nullptr);
         count++;
     }
 
@@ -3044,11 +3046,13 @@ void CombatLogEntry::PackEvent(char* buffer, uint32_t size) {
     }
 
     if (flags & 0x4) {
-        PackString(cursor, remaining, g_spellMissStrings[this->m_info.m_values[0]]);
+        uint32_t missType = static_cast<uint32_t>(this->m_info.m_values[0]);
+        PackString(cursor, remaining, missType < (sizeof(g_spellMissStrings) / sizeof(g_spellMissStrings[0])) ? g_spellMissStrings[missType] : g_spellMissStrings[0]);
     }
 
     if (flags & 0x8) {
-        PackString(cursor, remaining, s_environmentalDamageTypes[this->m_info.m_values[0]]);
+        uint32_t envType = static_cast<uint32_t>(this->m_info.m_values[0]);
+        PackString(cursor, remaining, envType < (sizeof(s_environmentalDamageTypes) / sizeof(s_environmentalDamageTypes[0])) ? s_environmentalDamageTypes[envType] : "UNKNOWN");
     }
 
     if (flags & 0x10) {

@@ -342,7 +342,9 @@ static int32_t Script_UnitClassification(lua_State* L) {
     CGUnit_C* unit;
 
     if (Script_GetGUIDFromToken(lua_tolstring(L, 1, nullptr), guid, false) && (unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__)))) {
-        lua_pushstring(L, s_unitClassificationTokens[unit->GetCreatureClassification()]);
+        uint32_t classification = unit->GetCreatureClassification();
+        const char* token = classification < (sizeof(s_unitClassificationTokens) / sizeof(s_unitClassificationTokens[0])) ? s_unitClassificationTokens[classification] : nullptr;
+        lua_pushstring(L, token);
         return 1;
     }
 

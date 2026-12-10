@@ -31,7 +31,13 @@ static int32_t Script_GetSocketTypes(lua_State* L) {
         return 0;
     }
 
-    uint32_t color = stats->m_socketColor[static_cast<int32_t>(index - 1)];
+    int32_t socketIndex = static_cast<int32_t>(index - 1);
+
+    if (static_cast<uint32_t>(socketIndex) >= (sizeof(stats->m_socketColor) / sizeof(stats->m_socketColor[0]))) {
+        return 0;
+    }
+
+    uint32_t color = stats->m_socketColor[socketIndex];
 
     for (uint32_t i = 0; i < 4; i++) {
         if ((1 << i) & color) {
