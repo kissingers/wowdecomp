@@ -4,6 +4,7 @@
 #include "Engine/Source/Gx/Buffer.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxPool.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Tempest/C2Vector.h"
 #include "Engine/Source/Tempest/C3Vector.h"
@@ -178,6 +179,7 @@ int32_t GxVertexHasAttrib(EGxVertexBufferFormat format, EGxVertexAttrib attrib) 
 // OFFSET: 0x00681290
 CGxDevice* CreateGxDevice(EGxApi api, GxWindowProc windowProc, const CGxFormat& format) {
     CGxDevice* device;
+    GxSetBackBufferSize({});
 
     switch (api) {
         case GxApi_OpenGl:
@@ -277,6 +279,27 @@ void GxShaderConstantsSet(EGxShTarget target, uint32_t index, const float* const
     if (constants) {
         g_theGxDevicePtr->ShaderConstantsSet(target, index, constants, count);
     }
+}
+
+static C2iVector s_backBufferSize = {};
+
+void GxSetBackBufferSize(const C2iVector& size) {
+    s_backBufferSize = size;
+}
+
+C2iVector GxGetDisplaySize() {
+    if (!g_theGxDevicePtr) {
+        return {};
+    }
+
+    const EGxApi api = g_theGxDevicePtr->DeviceApi();
+
+    if (api == GxApi_D3d9 || api == GxApi_D3d9Ex) {
+        return s_backBufferSize;
+    }
+
+    const CRect& window = g_theGxDevicePtr->DeviceDefWindow();
+    return { static_cast<int32_t>(window.maxX - window.minX), static_cast<int32_t>(window.maxY - window.minY) };
 }
 
 // VERIFY: 2d7b5b76 manual

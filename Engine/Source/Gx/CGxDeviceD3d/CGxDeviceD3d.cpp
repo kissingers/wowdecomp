@@ -10,6 +10,7 @@
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/CGxPool.h"
 #include "Engine/Source/Gx/CGxTex.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Os/Error.h"
 #include "Engine/Source/Os/Gui.h"
@@ -800,7 +801,7 @@ void CGxDeviceD3d::IShaderCreate(CGxShader* shader) {
 // OFFSET: 0x006A9920
 void CGxDeviceD3d::CapsWindowSizeInScreenCoords(CRect& rect) {
     if (this->IDevIsWindowed()) {
-        const CRect& window = this->DeviceCurWindow();
+        const CRect& window = this->DeviceDefWindow();
         POINT points[2];
         points[0].x = 0;
         points[0].y = 0;
@@ -1917,7 +1918,7 @@ void CGxDeviceD3d::IRsSendToHw(EGxRenderState which) {
             const C3Vector& attenuation = *reinterpret_cast<const C3Vector*>(this->m_appRenderStates[GxRs_PointScaleAttenuation].m_value.m_data.f);
 
             if (attenuation != CGxDevice::s_pointScaleAttenuation) {
-                const CRect& window = this->DeviceCurWindow();
+                const CRect& window = this->DeviceDefWindow();
                 pointScale = pointScale / ((1.0f - this->m_viewport.m_y.m_l) * window.maxY - (1.0f - this->m_viewport.m_y.m_h) * window.maxY);
             }
 
@@ -2285,7 +2286,7 @@ void CGxDeviceD3d::ISetPresentParms(D3DPRESENT_PARAMETERS& d3dpp, const CGxForma
             displayMode.Format = this->m_desktopDisplayMode.Format;
         }
 
-        const CRect& window = this->DeviceCurWindow();
+        const CRect& window = this->DeviceDefWindow();
         d3dpp.Windowed = TRUE;
         d3dpp.BackBufferWidth = static_cast<UINT>(window.maxX);
         d3dpp.BackBufferFormat = displayMode.Format;
@@ -2823,7 +2824,8 @@ int32_t CGxDeviceD3d::DeviceWM(EGxWM wm, uintptr_t param1, uintptr_t param2) {
 
         case GxWM_DisplayChange:
             if (this->m_windowVisible) {
-                this->DeviceSetDefWindow(*reinterpret_cast<const CRect*>(param1));
+                // The display mode can change before the swap chain is reset.
+                // Keep the viewport in the coordinate space of the live back buffer.
                 this->m_viewportDirty = 1;
             }
 
@@ -3428,7 +3430,14 @@ void CGxDeviceD3d::IStateSetD3DDefaults() {
         this->m_d3dVertexStreamStride[i] = 0xFFFFFFFF;
     }
 
-    this->m_d3dDevice->GetRenderTarget(0, &this->m_defColorSurface);
+    if (SUCCEEDED(this->m_d3dDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &this->m_defColorSurface))) {
+        D3DSURFACE_DESC desc;
+        if (SUCCEEDED(this->m_defColorSurface->GetDesc(&desc)) && desc.Width && desc.Height) {
+            GxSetBackBufferSize({ static_cast<int32_t>(desc.Width), static_cast<int32_t>(desc.Height) });
+            this->DeviceSetDefWindow({ 0.0f, 0.0f, static_cast<float>(desc.Height), static_cast<float>(desc.Width) });
+            this->m_viewportDirty = 1;
+        }
+    }
     this->m_d3dDevice->GetDepthStencilSurface(&this->m_defDepthSurface);
     this->InitLights();
     this->m_ambientOnlyMode = 0;

@@ -10,6 +10,7 @@
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxVertexPC.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Gxu/Gxu.h"
 #include "Engine/Source/Gxu/GxuFontFont.h"
@@ -920,29 +921,31 @@ void GxuFontDestroyString(CGxString*& string) {
 
 // VERIFY: d017d2a4 manual
 // OFFSET: 0x006BE020
-void GxuFontWindowSizeChanged() {
-    static CRect s_currentRect = { 0.0f, 0.0f, 0.0f, 0.0f };
+bool GxuFontWindowSizeChanged() {
+    static C2iVector s_currentSize = { 0, 0 };
 
-    CRect rect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_theGxDevicePtr->CapsWindowSize(rect);
+    C2iVector displaySize = GxGetDisplaySize();
 
-    if (rect.maxX - rect.minX == 0.0f || rect.maxY - rect.minY == 0.0f) {
-        CRect defaultRect = { 0.0f, 0.0f, 480.0f, 640.0f };
-        rect = defaultRect;
+    if (displaySize.x <= 0 || displaySize.y <= 0) {
+        displaySize = { 640, 480 };
     }
 
-    if (s_currentRect.minY != rect.minY || s_currentRect.minX != rect.minX || s_currentRect.maxY != rect.maxY || s_currentRect.maxX != rect.maxX) {
-        s_currentRect = rect;
+    if (s_currentSize.x != displaySize.x || s_currentSize.y != displaySize.y) {
+        s_currentSize = displaySize;
 
-        g_widthPixels = static_cast<uint32_t>(rect.maxX - rect.minX);
-        g_heightPixels = static_cast<uint32_t>(rect.maxY - rect.minY);
+        g_widthPixels = static_cast<uint32_t>(displaySize.x);
+        g_heightPixels = static_cast<uint32_t>(displaySize.y);
         g_indentPixelWidth = 15.0f;
         g_indentNormWidth = 15.0f / static_cast<float>(g_widthPixels);
 
         for (CGxFont* face = g_fonts.Head(); face; face = g_fonts.Next(face)) {
             face->HandleScreenSizeChange();
         }
+
+        return true;
     }
+
+    return false;
 }
 
 // VERIFY: c5d92c78 auto

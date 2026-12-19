@@ -294,6 +294,12 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
             text += advance;
             numBytes -= advance;
 
+            CHARCODEDESC* desc = nullptr;
+
+            if (code == CODE_INVALIDCODE || code == CODE_PIPE) {
+                desc = this->m_currentFace->NewCodeDescWithFallback(wide);
+            }
+
             if (lastCode) {
                 if (this->m_flags & 0x10) {
                     step = this->m_currentFace->ComputeStepFixedWidth(lastCode, wide);
@@ -449,14 +455,8 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
                 }
 
                 default: {
-                    CHARCODEDESC* desc = this->m_currentFace->NewCodeDesc(wide);
-
                     if (!desc) {
-                        desc = this->m_currentFace->NewCodeDesc('?');
-
-                        if (!desc) {
-                            break;
-                        }
+                        break;
                     }
 
                     uint32_t texturePage = desc->m_textureNumber;

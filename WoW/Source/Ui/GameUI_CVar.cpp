@@ -2,6 +2,7 @@
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/Tempest/CRect.h"
 #include "Engine/Source/FrameScript/FrameScript.h"
@@ -422,9 +423,8 @@ bool CVarHandler_useUiScale(CVar* var, const char* oldValue, const char* value, 
 
         CGGameUI::SetUIScale(scale);
     } else {
-        CRect rect = { 0.0f, 0.0f, 0.0f, 0.0f };
-        g_theGxDevicePtr->CapsWindowSizeInScreenCoords(rect);
-        CGGameUI::ScaleToScreenSize(static_cast<int32_t>(rect.maxX - rect.minX), static_cast<int32_t>(rect.maxY - rect.minY), 1);
+        C2iVector displaySize = GxGetDisplaySize();
+        CGGameUI::ScaleToScreenSize(displaySize.x, displaySize.y, 1);
     }
 
     return true;

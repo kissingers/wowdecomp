@@ -25,6 +25,7 @@
 #include "Engine/Source/FrameXML/FrameXML.h"
 #include "Engine/Source/FrameXML/LoadXML.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/lua-5.1/src/lauxlib.h"
 #include "Engine/Source/lua-5.1/src/lua.h"
 #include "Engine/Source/Os/OsFile.h"
@@ -1685,8 +1686,6 @@ void CGGameUI::InitializeFrameXML() {
     g_taintLogCVar = CVar::Register("taintLog", "Whether taint logging is enabled", 0, "0", SetTaintLogCallback, 5, false, nullptr, false);
     g_scriptProfileCVar = CVar::Register("scriptProfile", "Whether or not script profiling is enabled", 0, "0", nullptr, 5, false, nullptr, false);
 
-    CRect windowRect = { 0.0f, 0.0f, 0.0f, 0.0f };
-
     CGGameUI::m_loggingIn = 1;
     CGGameUI::m_reloadUIRequested = 0;
     CGGameUI::m_repopTime = 0;
@@ -1698,7 +1697,6 @@ void CGGameUI::InitializeFrameXML() {
     CGGameUI::m_instanceLockExtending = 0;
     CGGameUI::m_summonConfirmTime = 0;
 
-    g_theGxDevicePtr->CapsWindowSizeInScreenCoords(windowRect);
     CGGameUI::m_screenWidth = 0;
     CGGameUI::m_screenHeight = 0;
     CGGameUI::SetAspect();
@@ -1820,9 +1818,10 @@ void CGGameUI::InitializeFrameXML() {
     CGChat::LoadChatSettings();
     CSimpleScriptManager::Create();
 
+    C2iVector displaySize = GxGetDisplaySize();
     CSizeEvent sizeEvent;
-    sizeEvent.m_data.m_w = static_cast<int32_t>(windowRect.maxX - windowRect.minX);
-    sizeEvent.m_data.m_h = static_cast<int32_t>(windowRect.maxY - windowRect.minY);
+    sizeEvent.m_data.m_w = displaySize.x;
+    sizeEvent.m_data.m_h = displaySize.y;
     CGGameUI::HandleDisplaySizeChanged(sizeEvent);
 
     CGGameUI::m_initialized = 1;

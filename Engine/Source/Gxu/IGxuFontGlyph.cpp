@@ -15,14 +15,18 @@
 // the behaviour the original client shows.
 // VERIFY: fff26b99 manual
 // OFFSET: 0x006C8C10
-static int32_t FREETYPE_RenderGlyph(FT_Face face, uint32_t code, bool monochrome, bool highResolution) {
+static int32_t FREETYPE_LoadGlyph(FT_Face face, uint32_t code, bool monochrome, bool highResolution) {
     FT_UInt index = FT_Get_Char_Index(face, code);
 
     FT_Int32 loadFlags = FT_LOAD_LINEAR_DESIGN | FT_LOAD_PEDANTIC | FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH;
     loadFlags |= monochrome ? FT_LOAD_CROP_BITMAP : FT_LOAD_NO_BITMAP;
     loadFlags |= highResolution ? FT_LOAD_FORCE_AUTOHINT : FT_LOAD_NO_HINTING;
 
-    if (!index || FT_Load_Glyph(face, index, loadFlags)) {
+    return index && !FT_Load_Glyph(face, index, loadFlags);
+}
+
+static int32_t FREETYPE_RenderGlyph(FT_Face face, uint32_t code, bool monochrome, bool highResolution) {
+    if (!FREETYPE_LoadGlyph(face, code, monochrome, highResolution)) {
         return 0;
     }
 
@@ -59,6 +63,21 @@ static void CalculateYOffset(uint32_t pixelSize, int32_t baseline, FT_Face face,
         *yOffset = pixelSize - start - glyphHeight;
         *yStart = pixelSize - glyphHeight;
     }
+}
+
+bool IGxuFontGlyphGetAdvance(FT_Face face, uint32_t pixelSize, uint32_t code, int32_t monochrome, bool highResolution, float* advance) {
+    if (!face || !pixelSize || !advance) {
+        return false;
+    }
+
+    FT_Set_Pixel_Sizes(face, pixelSize, 0);
+
+    if (!FREETYPE_LoadGlyph(face, code, monochrome != 0, highResolution)) {
+        return false;
+    }
+
+    *advance = static_cast<float>((face->glyph->metrics.horiAdvance / 64) + 1.0);
+    return true;
 }
 
 // VERIFY: 86715750 manual

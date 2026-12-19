@@ -45,6 +45,7 @@ struct CGxFont : public TSLinkedNode<CGxFont> {
     float ComputeStepFixedWidth(uint32_t code, uint32_t nextCode);
     float FindNearestFixedSize(FT_Face face, float height);
     float GetGlyphAdvance(uint32_t code);
+    bool TryGetGlyphAdvance(uint32_t code, float& advance);
     float GetGlyphBearing(const CHARCODEDESC* desc, bool scaled, float height);
     bool GetGlyphData(GLYPHBITMAPDATA* data, uint32_t code);
     const char* GetName();
@@ -53,6 +54,7 @@ struct CGxFont : public TSLinkedNode<CGxFont> {
     void HandleScreenSizeChange();
     int32_t Initialize(const char* name, uint32_t fontFlags, float fontHeight);
     CHARCODEDESC* NewCodeDesc(uint32_t code);
+    CHARCODEDESC* NewCodeDescWithFallback(uint32_t& code);
     void RegisterEvictNotice(uint32_t texturePage);
     int32_t UpdateDimensions();
 };

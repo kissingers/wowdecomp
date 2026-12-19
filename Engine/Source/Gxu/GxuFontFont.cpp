@@ -181,21 +181,35 @@ int32_t CGxFont::CheckStringGlyphs(const char* string) {
     return 1;
 }
 
+bool CGxFont::TryGetGlyphAdvance(uint32_t code, float& advance) {
+    if (!code) {
+        return false;
+    }
+
+    CHARCODEDESC* desc = this->m_activeCharacters.Ptr(code, HASHKEY_NONE());
+
+    if (desc) {
+        advance = desc->m_bitmapData.m_glyphAdvance;
+    } else {
+        FT_Face face = FontFaceGetFace(this->m_fontFaceHandle);
+
+        if (!IGxuFontGlyphGetAdvance(face, this->m_pixelSize, code, this->m_fontFlags & 2, this->IsHighResolution(), &advance)) {
+            return false;
+        }
+    }
+
+    if (this->m_fontFlags & 8) {
+        advance += 1.0f;
+    }
+
+    return true;
+}
+
 // VERIFY: f8f5bfc8 auto
 // OFFSET: 0x006C2A00
 float CGxFont::GetGlyphAdvance(uint32_t code) {
-    CHARCODEDESC* desc = this->m_activeCharacters.Ptr(code, HASHKEY_NONE());
-
-    if (!desc) {
-        return 0.0f;
-    }
-
-    float advance = desc->m_bitmapData.m_glyphAdvance;
-
-    if (this->m_fontFlags & 8) {
-        advance += 1.0;
-    }
-
+    float advance = 0.0f;
+    this->TryGetGlyphAdvance(code, advance);
     return advance;
 }
 
@@ -277,6 +291,12 @@ float CGxFont::ComputeStep(uint32_t code, uint32_t nextCode) {
         return node->m_proportionalSpacing;
     }
 
+    float step = 0.0f;
+
+    if (!this->TryGetGlyphAdvance(code, step)) {
+        return 0.0f;
+    }
+
     FT_Face face = FontFaceGetFace(this->m_fontFaceHandle);
     FT_UInt leftIndex = FT_Get_Char_Index(face, code);
     FT_UInt rightIndex = FT_Get_Char_Index(face, nextCode);
@@ -284,7 +304,7 @@ float CGxFont::ComputeStep(uint32_t code, uint32_t nextCode) {
     FT_Vector kerning;
     kerning.x = 0;
 
-    if (FT_HAS_KERNING(face)) {
+    if (FT_HAS_KERNING(face) && leftIndex && rightIndex) {
         FT_Get_Kerning(face, leftIndex, rightIndex, ft_kerning_unscaled, &kerning);
 
         if (kerning.x >= 0) {
@@ -292,7 +312,6 @@ float CGxFont::ComputeStep(uint32_t code, uint32_t nextCode) {
         }
     }
 
-    float step = this->GetGlyphAdvance(code);
     step = this->m_pixelsPerUnit * kerning.x + step;
 
     if (!node) {
@@ -317,44 +336,59 @@ float CGxFont::ComputeStepFixedWidth(uint32_t code, uint32_t nextCode) {
         return node->m_fixedWidthSpacing;
     }
 
-    if (!this->m_activeCharacters.Ptr(code, HASHKEY_NONE())) {
+    float rawAdvance = 0.0f;
+
+    if (!this->TryGetGlyphAdvance(code, rawAdvance)) {
+        return 0.0f;
+    }
+
+    uint32_t advance = static_cast<uint32_t>(rawAdvance);
+    uint32_t result;
+    bool cacheable = true;
+
+    if (advance >= this->m_cellHeight) {
+        result = this->m_cellHeight;
+    } else {
+        uint32_t padding = (this->m_cellHeight - advance) & ~1u;
+        uint32_t step = this->m_cellHeight - padding / 2;
+
+        float nextRawAdvance = 0.0f;
+
+        if (!this->TryGetGlyphAdvance(nextCode, nextRawAdvance)) {
+            cacheable = false;
+        }
+
+        uint32_t nextAdvance = static_cast<uint32_t>(nextRawAdvance);
+
+        if (nextAdvance >= this->m_cellHeight) {
+            result = step;
+        } else {
+            uint32_t nextPadding = (this->m_cellHeight - nextAdvance) & ~1u;
+            result = step + nextPadding / 2;
+        }
+    }
+
+    if (cacheable) {
         if (!node) {
             node = this->m_kernInfo.New(code, key, 0, 0);
         }
 
         node->m_flags |= 1;
-        node->m_fixedWidthSpacing = 0.0f;
-
-        return 0.0f;
+        node->m_fixedWidthSpacing = static_cast<float>(result);
     }
 
-    uint32_t advance = static_cast<uint32_t>(this->GetGlyphAdvance(code));
+    return static_cast<float>(result);
+}
 
-    if (advance >= this->m_cellHeight) {
-        return this->m_cellHeight;
+CHARCODEDESC* CGxFont::NewCodeDescWithFallback(uint32_t& code) {
+    CHARCODEDESC* desc = this->NewCodeDesc(code);
+
+    if (!desc) {
+        code = '?';
+        desc = this->NewCodeDesc(code);
     }
 
-    uint32_t padding = this->m_cellHeight - advance;
-
-    if (padding & 1) {
-        padding--;
-    }
-
-    uint32_t step = this->m_cellHeight - padding / 2;
-
-    uint32_t nextAdvance = static_cast<uint32_t>(this->GetGlyphAdvance(nextCode));
-
-    if (nextAdvance >= this->m_cellHeight) {
-        return step;
-    }
-
-    uint32_t nextPadding = this->m_cellHeight - nextAdvance;
-
-    if (nextPadding & 1) {
-        nextPadding--;
-    }
-
-    return step + nextPadding / 2;
+    return desc;
 }
 
 // VERIFY: 141d931e manual

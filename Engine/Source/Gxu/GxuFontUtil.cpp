@@ -6,6 +6,7 @@
 #include "Engine/Source/Base/ConvertUTF.h"
 #include "Engine/Source/Base/Coordinate.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Gxu/Gxu.h"
 #include "Engine/Source/Gxu/GxuFont.h"
@@ -151,7 +152,8 @@ static float GetCharacterWidth(const char* text, uint32_t flags, uint32_t code, 
         QUOTEDCODE quotedCode = GxuDetermineQuotedCode(text, advance, nullptr, flags, wide);
         text += advance;
 
-        if (quotedCode == CODE_INVALIDCODE) {
+        if (quotedCode == CODE_INVALIDCODE || quotedCode == CODE_PIPE) {
+            face->NewCodeDescWithFallback(wide);
             width = flags & 0x10 ? face->ComputeStepFixedWidth(code, wide) : face->ComputeStep(code, wide);
 
             if (0.0f != width) {
@@ -166,7 +168,7 @@ static float GetCharacterWidth(const char* text, uint32_t flags, uint32_t code, 
         }
     }
 
-    CHARCODEDESC* desc = face->NewCodeDesc(code);
+    CHARCODEDESC* desc = face->NewCodeDescWithFallback(code);
 
     if (desc) {
         width = face->GetGlyphBearing(desc, (flags >> 7) & 1, fontHeight) + desc->m_bitmapData.m_glyphCellWidth;
@@ -279,19 +281,11 @@ bool SetProjection() {
 // VERIFY: 9a3a1eda manual
 // OFFSET: 0x006C0E80
 bool ParseEmbeddedTexture(const char* text, GXUEMBEDDEDTEXTUREINFO* info, float fontPixelHeight, float scale, float fontHeight) {
-    CRect window;
-    window.minY = 0.0f;
-    window.minX = 0.0f;
-    window.maxY = 0.0f;
-    window.maxX = 0.0f;
-    g_theGxDevicePtr->CapsWindowSize(window);
-
-    float windowHeight = window.maxY - window.minY;
-
+    C2iVector displaySize = GxGetDisplaySize();
     double height = fontHeight;
     float referenceHeight = 14.0 / (CoordinateGetAspectCompensation() * 1024.0);
     double heightRatio = height / NDCToDDCWidth(referenceHeight);
-    double windowPixels = windowHeight;
+    double windowPixels = displaySize.y > 0 ? displaySize.y : g_heightPixels;
     float pixelScale = windowPixels / (CoordinateGetAspectCompensation() * 1024.0) * heightRatio;
 
     if (!text || !*text || !info) {
@@ -574,7 +568,7 @@ void InternalGetTextExtent(CGxFont* face, const char* text, uint32_t numBytes, f
                     break;
                 }
 
-                if (!face->NewCodeDesc(wide)) {
+                if (!face->NewCodeDescWithFallback(wide)) {
                     break;
                 }
 
@@ -693,7 +687,7 @@ uint32_t InternalGetMaxCharsWithinWidth(CGxFont* face, const char* text, float f
             text -= advance;
         }
 
-        if (!face->NewCodeDesc(wide)) {
+        if (!face->NewCodeDescWithFallback(wide)) {
             numChars++;
             continue;
         }
@@ -811,7 +805,7 @@ static void CalcWrapPointBillboarded(const char* text, uint32_t flags, CGxFont* 
             }
 
             default: {
-                if (face->NewCodeDesc(wide)) {
+                if (face->NewCodeDescWithFallback(wide)) {
                     float step = lastCode ? (flags & 0x10 ? face->ComputeStepFixedWidth(lastCode, wide) : face->ComputeStep(lastCode, wide)) : 0.0f;
                     lineWidth = step + lineWidth;
                     characterWidth = GetCharacterWidth(text + advance, flags, wide, face, fontHeight);
@@ -922,7 +916,7 @@ static void CalcWrapPointNonBillboarded(const char* text, CGxFont* face, float f
             continue;
         }
 
-        if (face->NewCodeDesc(wide)) {
+        if (face->NewCodeDescWithFallback(wide)) {
             float step = lastCode ? (flags & 0x10 ? face->ComputeStepFixedWidth(lastCode, wide) : face->ComputeStep(lastCode, wide)) : 0.0f;
 
             if (CanWrapBetween(lastCode, wide)) {

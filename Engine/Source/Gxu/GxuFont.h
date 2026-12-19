@@ -66,7 +66,7 @@ uint32_t GxuFontStringHyperLinkInfo(CGxString* string, const GXUFONTHYPERLINKINF
 int32_t GxuFontStringSetGradient(CGxString* string, int32_t start, int32_t length);
 const char* GxuFontStripEscapeCodes(const char* text, uint32_t textLength, uint32_t flags, char* buffer, uint32_t bufferSize);
 void GxuFontUpdate();
-void GxuFontWindowSizeChanged();
+bool GxuFontWindowSizeChanged();
 uint32_t GxuFontWrapText(CGxFont* face, const char* text, uint32_t textLength, float fontHeight, float blockWidth, uint32_t* lineStarts, uint32_t maxLines, float shadowWidth, float scale, float unused, uint32_t flags);
 
 #endif

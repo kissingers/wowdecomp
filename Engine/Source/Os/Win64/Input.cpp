@@ -1175,14 +1175,11 @@ int32_t OsInputGet(OSINPUT* id, int32_t* param0, int32_t* param1, int32_t* param
     if (s_windowSize && !IsIconic(static_cast<HWND>(OsGuiGetWindow(OSGUI_WINDOW_TYPE_GX)))) {
         s_windowSize = 0;
 
-        RECT windowRect;
-        GetWindowRect(static_cast<HWND>(OsGuiGetWindow(OSGUI_WINDOW_TYPE_GX)), &windowRect);
+        RECT clientRect;
+        GetClientRect(static_cast<HWND>(OsGuiGetWindow(OSGUI_WINDOW_TYPE_GX)), &clientRect);
 
-        RECT adjust = { 0, 0, 0, 0 };
-        AdjustWindowRectEx(&adjust, GetWindowLongA(static_cast<HWND>(OsGuiGetWindow(OSGUI_WINDOW_TYPE_GX)), GWL_STYLE), FALSE, 0);
-
-        int32_t width = (windowRect.right - adjust.right) - (windowRect.left - adjust.left);
-        int32_t height = (windowRect.bottom - adjust.bottom) - (windowRect.top - adjust.top);
+        int32_t width = clientRect.right - clientRect.left;
+        int32_t height = clientRect.bottom - clientRect.top;
 
         if (width != s_defaultWindowRect.right || height != s_defaultWindowRect.bottom) {
             s_defaultWindowRect.left = 0;

@@ -22,6 +22,7 @@
 #include "Engine/Source/FrameXML/FrameXML.h"
 #include "Engine/Source/FrameXML/LoadXML.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+#include "Engine/Source/Gx/DisplaySize.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Scene.h"
@@ -681,10 +682,9 @@ void CGlueMgr::Resume() {
     CGlueMgr::m_suspended = 0;
     CGlueMgr::m_reload = 0;
 
-    CRect rect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_theGxDevicePtr->CapsWindowSizeInScreenCoords(rect);
-    CGlueMgr::m_screenWidth = static_cast<int32_t>(rect.maxX - rect.minX);
-    CGlueMgr::m_screenHeight = static_cast<int32_t>(rect.maxY - rect.minY);
+    C2iVector displaySize = GxGetDisplaySize();
+    CGlueMgr::m_screenWidth = displaySize.x;
+    CGlueMgr::m_screenHeight = displaySize.y;
     CGlueMgr::m_aspect = Screen::GetAspectRatio();
     CoordinateSetAspectRatio(CGlueMgr::m_aspect);
 
@@ -1057,12 +1057,11 @@ void CGlueMgr::Initialize() {
         CGlueMgr::m_rereadContest = 1;
     }
 
-    CRect rect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_theGxDevicePtr->CapsWindowSize(rect);
+    C2iVector displaySize = GxGetDisplaySize();
 
     CSizeEvent event;
-    event.m_data.m_w = static_cast<int32_t>(rect.maxX - rect.minX);
-    event.m_data.m_h = static_cast<int32_t>(rect.maxY - rect.minY);
+    event.m_data.m_w = displaySize.x;
+    event.m_data.m_h = displaySize.y;
     CGlueMgr::HandleDisplaySizeChanged(event);
 
     FrameXML_RegisterFactory("ModelFFX", CSimpleModelFFX::Create, false);

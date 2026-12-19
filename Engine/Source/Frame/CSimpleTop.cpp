@@ -109,10 +109,7 @@ float CSimpleTop::RoundToPixelWidth(float ddcWidth) {
         return ddcWidth;
     }
 
-    CRect windowRect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_theGxDevicePtr->CapsWindowSizeInScreenCoords(windowRect);
-
-    float windowWidth = windowRect.maxX - windowRect.minX;
+    float windowWidth = static_cast<float>(g_widthPixels);
 
     if (fabs(windowWidth) < 0.00000023841858f) {
         return ddcWidth;
@@ -130,10 +127,7 @@ float CSimpleTop::RoundToPixelHeight(float ddcHeight) {
         return ddcHeight;
     }
 
-    CRect windowRect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_theGxDevicePtr->CapsWindowSizeInScreenCoords(windowRect);
-
-    float windowHeight = windowRect.maxY - windowRect.minY;
+    float windowHeight = static_cast<float>(g_heightPixels);
 
     if (fabs(windowHeight) < 0.00000023841858f) {
         return ddcHeight;
@@ -904,6 +898,8 @@ int32_t CSimpleTop::StartMoveOrResizeFrame(const CMouseEvent& evt, MOVERESIZE_RE
 // VERIFY: 09bbf45a auto
 // OFFSET: 0x00495320
 void CSimpleTop::OnLayerUpdate(float elapsedSec) {
+    // A lost device can finish resetting after its WM_SIZE event has been consumed.
+    CSimpleTop::OnDisplaySizeChanged(nullptr, this);
     CSimpleFrame* frame;
 
     while ((frame = this->m_destroyed.Head()) != nullptr) {
@@ -995,11 +991,12 @@ int32_t CSimpleTop::OnMouseDown(const void* data, void* param) {
 // VERIFY: c200f27f manual
 // OFFSET: 0x004955E0
 int32_t CSimpleTop::OnDisplaySizeChanged(const void* data, void* param) {
-    const EVENT_DATA_SIZE* sizeData = static_cast<const EVENT_DATA_SIZE*>(data);
     CSimpleTop* top = static_cast<CSimpleTop*>(param);
     void (*callback)(const CSizeEvent&) = top->m_displaySizeCallback;
 
-    GxuFontWindowSizeChanged();
+    if (!GxuFontWindowSizeChanged()) {
+        return 1;
+    }
 
     for (CSimpleFrame* frame = top->m_frames.Head(); frame; frame = top->m_frames.Next(frame)) {
         frame->OnScreenSizeChanged();
@@ -1007,7 +1004,8 @@ int32_t CSimpleTop::OnDisplaySizeChanged(const void* data, void* param) {
 
     if (callback) {
         CSizeEvent evt;
-        evt.m_data = *sizeData;
+        evt.m_data.m_w = static_cast<int32_t>(g_widthPixels);
+        evt.m_data.m_h = static_cast<int32_t>(g_heightPixels);
         evt.m_id = EVENT_WINDOW_SIZE;
         callback(evt);
     }
@@ -1181,6 +1179,7 @@ CSimpleTop::CSimpleTop() {
     this->m_actionBlockedCallback = nullptr;
 
     CSimpleTop::s_instance = this;
+    GxuFontWindowSizeChanged();
     ScrnLayerCreate(nullptr, 1.0f, 4, nullptr, &PaintScreen, &this->m_screenLayer);
     this->EnableEvents();
 
