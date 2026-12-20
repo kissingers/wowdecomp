@@ -528,6 +528,11 @@ void InternalGetTextExtent(CGxFont* face, const char* text, uint32_t numBytes, f
         int32_t advance;
         uint32_t wide;
         QUOTEDCODE code = GxuDetermineQuotedCode(text, advance, nullptr, flags, wide);
+
+        if (static_cast<uint32_t>(advance) > numBytes) {
+            break;
+        }
+
         numBytes -= advance;
         text += advance;
 
@@ -546,6 +551,7 @@ void InternalGetTextExtent(CGxFont* face, const char* text, uint32_t numBytes, f
 
                 if (ParseEmbeddedTexture(text - advance, &info, fontPixelHeight, scale, fontHeight)) {
                     width = info.m_width + width;
+                    lastCode = 0;
                 }
 
                 break;
@@ -556,6 +562,7 @@ void InternalGetTextExtent(CGxFont* face, const char* text, uint32_t numBytes, f
                 maxWidth = maxWidth >= lineWidth ? maxWidth : lineWidth;
                 width = 0.0f;
                 characterWidth = 0.0f;
+                lastCode = 0;
                 break;
             }
 
@@ -565,6 +572,7 @@ void InternalGetTextExtent(CGxFont* face, const char* text, uint32_t numBytes, f
                     maxWidth = maxWidth >= lineWidth ? maxWidth : lineWidth;
                     width = 0.0f;
                     characterWidth = 0.0f;
+                    lastCode = 0;
                     break;
                 }
 
@@ -657,6 +665,11 @@ uint32_t InternalGetMaxCharsWithinWidth(CGxFont* face, const char* text, float f
         int32_t advance;
         uint32_t wide;
         QUOTEDCODE code = GxuDetermineQuotedCode(text, advance, nullptr, flags, wide);
+
+        if (static_cast<uint32_t>(advance) > numBytes) {
+            break;
+        }
+
         numBytes -= advance;
         text += advance;
 
@@ -795,6 +808,7 @@ static void CalcWrapPointBillboarded(const char* text, uint32_t flags, CGxFont* 
 
                 if (ParseEmbeddedTexture(text, &info, fontPixelHeight, scale, fontHeight)) {
                     lineWidth = info.m_width + lineWidth;
+                    lastCode = 0;
 
                     if (height && *height < info.m_height) {
                         *height = info.m_height;
@@ -900,6 +914,7 @@ static void CalcWrapPointNonBillboarded(const char* text, CGxFont* face, float f
 
             if (maxWidth >= newWidth) {
                 lineWidth = newWidth;
+                lastCode = 0;
 
                 if (height && *height < info.m_height) {
                     *height = info.m_height;

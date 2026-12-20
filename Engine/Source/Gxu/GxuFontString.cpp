@@ -291,6 +291,10 @@ void CGxString::InitializeTextLine(const char* text, uint32_t numBytes, CImVecto
             uint32_t wide;
             QUOTEDCODE code = GxuDetermineQuotedCode(text, advance, &codeColor, this->m_flags, wide);
 
+            if (static_cast<uint32_t>(advance) > numBytes) {
+                break;
+            }
+
             text += advance;
             numBytes -= advance;
 

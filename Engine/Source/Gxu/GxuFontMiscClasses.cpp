@@ -377,8 +377,17 @@ TEXTLINETEXTURE* TEXTLINETEXTURE::NewTextLineTexture() {
 
 // VERIFY: be22d63b manual
 // OFFSET: 0x006C4F80
-void TEXTURECACHEROW::EvictGlyph(CHARCODEDESC* desc, CGxFont* font, uint32_t atlasSize) {
+void TEXTURECACHEROW::EvictGlyph(CHARCODEDESC* desc, CGxFont* font, uint32_t atlasSize, uint32_t minWidth) {
     uint32_t needed = desc->m_bitmapData.m_glyphCellWidth;
+
+    if (needed < minWidth) {
+        needed = minWidth;
+    }
+
+    if (needed > atlasSize) {
+        needed = atlasSize;
+    }
+
     uint32_t lastPixel = atlasSize - 1;
 
     CHARCODEDESC* glyph = this->m_glyphlist.Head();
@@ -411,7 +420,7 @@ void TEXTURECACHEROW::EvictGlyph(CHARCODEDESC* desc, CGxFont* font, uint32_t atl
     }
 
     CHARCODEDESC* head = this->m_glyphlist.Head();
-    this->m_widestFreeSlot = head ? head->GapToPrevious() : 0;
+    this->m_widestFreeSlot = head ? head->GapToPrevious() : atlasSize;
 
     for (glyph = this->m_glyphlist.Head(); glyph; glyph = this->m_glyphlist.Next(glyph)) {
         CHARCODEDESC* next = this->m_glyphlist.Next(glyph);
@@ -495,8 +504,14 @@ CHARCODEDESC* TEXTURECACHEROW::CreateNewDesc(GLYPHBITMAPDATA* data, uint32_t row
             desc->GenerateTextureCoords(rowNumber, cellHeight, atlasSize);
             inserted = 1;
             next = desc;
-        } else if (!next) {
-            return nullptr;
+        } else {
+            if (gap > this->m_widestFreeSlot) {
+                this->m_widestFreeSlot = gap;
+            }
+
+            if (!next) {
+                return nullptr;
+            }
         }
 
         glyph = next;

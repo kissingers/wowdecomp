@@ -442,7 +442,7 @@ CHARCODEDESC* CGxFont::NewCodeDesc(uint32_t code) {
 
             uint32_t atlasSize = cache->GetAtlasSize();
 
-            row->EvictGlyph(oldest, this, atlasSize);
+            row->EvictGlyph(oldest, this, atlasSize, data.m_glyphCellWidth);
             this->RegisterEvictNotice(textureNumber);
 
             desc = row->CreateNewDesc(&data, rowNumber, this->m_cellHeight, atlasSize);
