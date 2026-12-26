@@ -19,6 +19,11 @@
 #include "Engine/Source/Tempest/CRandom.h"
 #include "GameVersion.h"
 
+extern "C" {
+    extern volatile float g_seDiagMixPeak;
+    extern volatile unsigned int g_seDiagMixNonFinite;
+}
+
 // STATIC: 0x00D4383C
 int32_t SE2::sm_bCaptureInitialized;
 
@@ -1744,6 +1749,14 @@ void SEFileSound::CompleteNonBlockingLoad() {
         }
     }
 
+    if (!(mode & FMOD_2D) && (IsNaN(this->m_position.x) || IsNaN(this->m_position.y) || IsNaN(this->m_position.z))) {
+        char name[128] = "";
+        if (this->m_sound) {
+            this->m_sound->getName(name, sizeof(name));
+        }
+        SE2::Log_Write(__LINE__, __FILE__, FMOD_OK, "[DIAG-NAN3D] pos=(%.2f,%.2f,%.2f) grp=%d mVol=%.3f file=%s", this->m_position.x, this->m_position.y, this->m_position.z, this->m_channelGroup, this->m_volume, name);
+    }
+
     if (!IsNaN(this->m_position.x)) {
         result = this->m_channel->set3DAttributes(reinterpret_cast<FMOD_VECTOR*>(&this->m_position), nullptr);
 
@@ -2683,6 +2696,192 @@ static void ProcessGoGoGoList() {
     } while (s_goList.Head());
 }
 
+static void LogLoudSoundDiagnostic() {
+    float peak = g_seDiagMixPeak;
+    g_seDiagMixPeak = 0.0f;
+    uint32_t nonFinite = g_seDiagMixNonFinite;
+    g_seDiagMixNonFinite = 0;
+
+    static uint32_t s_lastDiagTime = 0;
+    static uint32_t s_diagCount = 0;
+    if (s_diagCount >= 2000) {
+        return;
+    }
+
+    float masterVol = s_channelGroups.Count() ? (s_channelGroups[0].m_volume * s_channelGroups[0].m_muteVolume) : 1.0f;
+    SEChannelGroup* sfxGroup = FindOrCreateChannelGroup("SFX", false, false);
+    float sfxVol = sfxGroup ? (sfxGroup->m_volume * sfxGroup->m_muteVolume) : 1.0f;
+    SEChannelGroup* ambGroup = FindOrCreateChannelGroup("AMBIENCE", false, false);
+    float ambVol = ambGroup ? (ambGroup->m_volume * ambGroup->m_muteVolume) : 1.0f;
+    SEChannelGroup* musGroup = FindOrCreateChannelGroup("MUSIC", false, false);
+    float musVol = musGroup ? (musGroup->m_volume * musGroup->m_muteVolume) : 1.0f;
+    float maxSubVol = sfxVol;
+    if (ambVol > maxSubVol) {
+        maxSubVol = ambVol;
+    }
+    if (musVol > maxSubVol) {
+        maxSubVol = musVol;
+    }
+    float refVol = masterVol * maxSubVol;
+    float threshold = refVol > 0.01f ? (refVol * 1.5f) : 0.08f;
+    if (threshold > 0.85f) {
+        threshold = 0.85f;
+    }
+
+    uint32_t now = OsGetAsyncTimeMs();
+    if (!(nonFinite > 0 || (peak > threshold && (now - s_lastDiagTime >= 500)))) {
+        return;
+    }
+
+    s_lastDiagTime = now;
+    s_diagCount++;
+
+    C3Vector listener(0.0f, 0.0f, 0.0f);
+    s_system->get3DListenerAttributes(0, reinterpret_cast<FMOD_VECTOR*>(&listener), nullptr, nullptr, nullptr);
+
+    struct DiagCh {
+        SESoundInternal* ptr;
+        bool is3D;
+        bool isVirtual;
+        int32_t group;
+        float mVol;
+        float scaledVol;
+        float chanVol;
+        float audibility;
+        float fadeVol;
+        float dist;
+        float minDist;
+        float maxDist;
+        C3Vector pos;
+        char name[128];
+    };
+
+    DiagCh top[3] = {};
+    int32_t topCount = 0;
+    DiagCh flagged[5] = {};
+    int32_t flaggedCount = 0;
+    uint32_t activeCount = 0;
+
+    s_soundListCritSect.Enter();
+
+    for (SESoundInternal* sound = s_soundList.Head(); sound; sound = s_soundList.Next(sound)) {
+        if (!sound->m_channel) {
+            continue;
+        }
+
+        bool isPlaying = false;
+        if (sound->m_channel->isPlaying(&isPlaying) != FMOD_OK || !isPlaying) {
+            continue;
+        }
+
+        activeCount++;
+
+        float audibility = 0.0f;
+        float chanVol = 0.0f;
+        sound->m_channel->getAudibility(&audibility);
+        sound->m_channel->getVolume(&chanVol);
+
+        bool is3D = (sound->m_mode & FMOD_3D) != 0;
+        C3Vector pos(0.0f, 0.0f, 0.0f);
+        float minDist = 0.0f;
+        float maxDist = 0.0f;
+        float dist = 0.0f;
+        bool nan3D = false;
+
+        if (is3D) {
+            sound->m_channel->get3DAttributes(reinterpret_cast<FMOD_VECTOR*>(&pos), nullptr);
+            sound->m_channel->get3DMinMaxDistance(&minDist, &maxDist);
+            nan3D = IsNaN(pos.x) || IsNaN(pos.y) || IsNaN(pos.z);
+            if (!nan3D) {
+                float dx = listener.x - pos.x;
+                float dy = listener.y - pos.y;
+                float dz = listener.z - pos.z;
+                dist = static_cast<float>(sqrt(dx * dx + dy * dy + dz * dz));
+            }
+        }
+
+        bool isFlagged = nan3D || (sound->m_type == SESOUNDTYPE_FILE && chanVol > refVol * 1.05f);
+
+        int32_t insertPos = -1;
+        if (topCount < 3) {
+            insertPos = topCount;
+        } else if (audibility > top[2].audibility) {
+            insertPos = 2;
+        }
+
+        if (insertPos >= 0 || (isFlagged && flaggedCount < 5)) {
+            DiagCh entry = {};
+            entry.ptr = sound;
+            entry.is3D = is3D;
+            bool isVirtual = false;
+            sound->m_channel->isVirtual(&isVirtual);
+            entry.isVirtual = isVirtual;
+            entry.group = sound->m_channelGroup;
+            entry.mVol = sound->m_volume;
+            entry.scaledVol = sound->GetScaledVolume();
+            entry.chanVol = chanVol;
+            entry.audibility = audibility;
+            entry.fadeVol = sound->m_fadeVolume;
+            entry.dist = dist;
+            entry.minDist = minDist;
+            entry.maxDist = maxDist;
+            entry.pos = pos;
+
+            if (sound->m_type == SESOUNDTYPE_FILE && static_cast<SEFileSound*>(sound)->m_sound) {
+                static_cast<SEFileSound*>(sound)->m_sound->getName(entry.name, sizeof(entry.name));
+            } else {
+                std::strncpy(entry.name, "<non-file>", sizeof(entry.name) - 1);
+                entry.name[sizeof(entry.name) - 1] = '\0';
+            }
+
+            if (insertPos >= 0) {
+                int32_t posIdx = 0;
+                while (posIdx < topCount && top[posIdx].audibility >= audibility) {
+                    posIdx++;
+                }
+                if (posIdx < 3) {
+                    int32_t shiftEnd = topCount < 3 ? topCount : 2;
+                    for (int32_t j = shiftEnd; j > posIdx; j--) {
+                        top[j] = top[j - 1];
+                    }
+                    top[posIdx] = entry;
+                    if (topCount < 3) {
+                        topCount++;
+                    }
+                }
+            }
+
+            if (isFlagged && flaggedCount < 5) {
+                flagged[flaggedCount++] = entry;
+            }
+        }
+    }
+
+    s_soundListCritSect.Leave();
+
+    SE2::Log_Write(__LINE__, __FILE__, FMOD_OK, "[DIAG-PEAK] t=%u peak=%.4f nonFin=%u master=%.3f sfx=%.3f amb=%.3f mus=%.3f ref=%.3f thr=%.3f active=%u listener=(%.1f,%.1f,%.1f)", now, peak, nonFinite, masterVol, sfxVol, ambVol, musVol, refVol, threshold, activeCount, listener.x, listener.y, listener.z);
+
+    for (int32_t i = 0; i < topCount; i++) {
+        const DiagCh& e = top[i];
+        SE2::Log_Write(__LINE__, __FILE__, FMOD_OK, "[DIAG-CH] %s grp=%d mVol=%.3f scaled=%.3f chVol=%.3f aud=%.4f fade=%.2f dist=%.2f mm=%.1f/%.1f pos=(%.1f,%.1f,%.1f) virt=%d file=%s", e.is3D ? "3D" : "2D", e.group, e.mVol, e.scaledVol, e.chanVol, e.audibility, e.fadeVol, e.dist, e.minDist, e.maxDist, e.pos.x, e.pos.y, e.pos.z, e.isVirtual ? 1 : 0, e.name);
+    }
+
+    for (int32_t i = 0; i < flaggedCount; i++) {
+        bool dup = false;
+        for (int32_t j = 0; j < topCount; j++) {
+            if (flagged[i].ptr == top[j].ptr) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        const DiagCh& e = flagged[i];
+        SE2::Log_Write(__LINE__, __FILE__, FMOD_OK, "[DIAG-CH] %s grp=%d mVol=%.3f scaled=%.3f chVol=%.3f aud=%.4f fade=%.2f dist=%.2f mm=%.1f/%.1f pos=(%.1f,%.1f,%.1f) virt=%d file=%s", e.is3D ? "3D" : "2D", e.group, e.mVol, e.scaledVol, e.chanVol, e.audibility, e.fadeVol, e.dist, e.minDist, e.maxDist, e.pos.x, e.pos.y, e.pos.z, e.isVirtual ? 1 : 0, e.name);
+    }
+}
+
 // VERIFY: 1311c084 auto
 // OFFSET: 0x0087C4B0
 int32_t SE2::HeartBeat(const void* data, void* param) {
@@ -2701,6 +2900,7 @@ int32_t SE2::HeartBeat(const void* data, void* param) {
     g_soundCache.Update();
 
     s_system->update();
+    LogLoudSoundDiagnostic();
 
     if (SE2::sm_bCaptureInitialized && s_chatSystem != s_system) {
         s_chatSystem->update();

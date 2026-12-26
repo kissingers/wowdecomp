@@ -8,6 +8,49 @@
 #include "fmod_soundi.h"
 #include "fmod_systemi.h"
 
+extern "C" {
+    volatile float g_seDiagMixPeak = 0.0f;
+    volatile unsigned int g_seDiagMixNonFinite = 0;
+}
+
+static void SEDiagScanMixBuffer(const float *buf, unsigned int count)
+{
+    if (!buf || !count)
+    {
+        return;
+    }
+
+    float localPeak = 0.0f;
+    unsigned int localNonFinite = 0;
+
+    for (unsigned int i = 0; i < count; i++)
+    {
+        union { float f; unsigned int u; } bits;
+        bits.f = buf[i];
+        if ((bits.u & 0x7F800000u) == 0x7F800000u)
+        {
+            localNonFinite++;
+        }
+        else
+        {
+            float v = bits.f < 0.0f ? -bits.f : bits.f;
+            if (v > localPeak)
+            {
+                localPeak = v;
+            }
+        }
+    }
+
+    if (localPeak > g_seDiagMixPeak)
+    {
+        g_seDiagMixPeak = localPeak;
+    }
+    if (localNonFinite)
+    {
+        g_seDiagMixNonFinite += localNonFinite;
+    }
+}
+
 namespace FMOD
 {
 
@@ -93,6 +136,7 @@ FMOD_RESULT DSPSoundCard::execute(void *inbuffer, void **outbuffer, unsigned int
         {
             return result;
         }
+        SEDiagScanMixBuffer(*(float **)outbuffer, *length * *outchannels);
         return FMOD_OK;
     }
 
@@ -103,6 +147,8 @@ FMOD_RESULT DSPSoundCard::execute(void *inbuffer, void **outbuffer, unsigned int
     {
         return result;
     }
+
+    SEDiagScanMixBuffer(readbuffer, *length * *outchannels);
 
     result = convert(*outbuffer, readbuffer, mDescription.mFormat, FMOD_SOUND_FORMAT_PCMFLOAT, *length * *outchannels, 1, 1, 1.0f);
     if (result != FMOD_OK)
