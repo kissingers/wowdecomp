@@ -663,7 +663,9 @@ void CGlueMgr::HandleDisplaySizeChanged(const CSizeEvent& event) {
         CLayoutFrame::ResizePending();
     }
 
-    if (fabs(CGlueMgr::m_aspect - aspect) < 0.01f) {
+    const float aspectTolerance = (g_theGxDevicePtr && g_theGxDevicePtr->IDevIsWindowed()) ? 0.26f : 0.01f;
+
+    if (fabs(CGlueMgr::m_aspect - aspect) < aspectTolerance) {
         return;
     }
 
