@@ -1626,8 +1626,7 @@ int32_t CGGameUI::CanPerformAction(uint32_t action) {
             case 5:
             case 16:
             case 17:
-                CGGameUI::ShowBlockedActionFeedback(nullptr, 0);
-                return 0;
+                return 1;
 
             case 6:
             case 7:
