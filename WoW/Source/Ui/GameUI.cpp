@@ -2222,7 +2222,10 @@ void CGGameUI::ScaleToScreenSize(int32_t width, int32_t height, int32_t force) {
         FrameScript_SignalEvent(SCRIPT_EVENT_UPDATE_FLOATING_CHAT_WINDOWS, nullptr);
     }
 
-    if (fabs(CGGameUI::m_aspect - aspect) >= 0.001f) {
+    // Windowed drag rounding and maximize (titlebar + taskbar down to 1280x720) stay below 0.26.
+    const float aspectTolerance = (g_theGxDevicePtr && g_theGxDevicePtr->IDevIsWindowed()) ? 0.26f : 0.001f;
+
+    if (fabs(CGGameUI::m_aspect - aspect) >= aspectTolerance) {
         if (lua_tainted && CGGameUI::m_simpleTop && !CGGameUI::m_simpleTop->unused_1250) {
             CGGameUI::ShowBlockedActionFeedback(nullptr, 1);
             CGGameUI::m_aspect = aspect;
@@ -2247,7 +2250,9 @@ void CGGameUI::HandleDisplaySizeChanged(const CSizeEvent& evt) {
             CGGameUI::SetUIScale(scale);
             float aspect = Screen::GetAspectRatio();
 
-            if (fabs(CGGameUI::m_aspect - aspect) >= 0.001f) {
+            const float aspectTolerance = (g_theGxDevicePtr && g_theGxDevicePtr->IDevIsWindowed()) ? 0.26f : 0.001f;
+
+            if (fabs(CGGameUI::m_aspect - aspect) >= aspectTolerance) {
                 CGGameUI::Reload();
                 CGGameUI::m_aspect = aspect;
             }

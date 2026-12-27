@@ -36,20 +36,6 @@ uint32_t System_Thread::ThreadWorker::Executive(void* param) {
             SetPriorityLevel(worker->m_thread, worker->m_priority);
         }
 
-        if (worker->m_thread) {
-            int32_t affinity = worker->m_affinity;
-
-            if (affinity > 0) {
-                SetThreadAffinityMask(worker->m_thread->m_handle, affinity);
-            } else {
-                Blizzard::Hardware::GetProcessorFeatures();
-
-                if (affinity <= static_cast<int32_t>(System_Hardware::s_processorFeatures.m_processorCount)) {
-                    SetThreadAffinityMask(worker->m_thread->m_handle, affinity);
-                }
-            }
-        }
-
         worker->m_task->m_state = -1;
         Blizzard::Thread::Close(worker->m_task);
         worker->m_task = nullptr;
@@ -78,13 +64,6 @@ bool System_Thread::ThreadWorker::Start(Blizzard::Thread::ThreadPoolRecord* pool
 
     if (this->m_thread) {
         GetPriorityLevel(this->m_thread, &this->m_priority);
-    }
-
-    if (this->m_thread) {
-        DWORD_PTR processMask;
-        DWORD_PTR systemMask;
-        GetProcessAffinityMask(this->m_thread->m_handle, &processMask, &systemMask);
-        this->m_affinity = static_cast<int32_t>(systemMask);
     }
 
     this->m_pool = pool;

@@ -699,7 +699,11 @@ void LoadingScreenSpellUpdateProgress(float progress) {
 // VERIFY: 2d94348d manual
 // OFFSET: 0x0040AB70
 void LoadingScreenEnable(int32_t mapID, bool loadingWorld) {
-    CGGameUI::SetAspect();
+    // Only sync UI coordinate aspect when UI is not yet built or is about to reload;
+    // changing it under live frames on map transitions shifts text off existing frame bounds.
+    if (!CGGameUI::m_initialized || CGGameUI::m_currentlyReloadingUI) {
+        CGGameUI::SetAspect();
+    }
 
     if (s_gameTip) {
         s_textFont = TextBlockGenerateFont(s_fontNames[s_locale], 1, NDCToDDCHeight(0.018f));
