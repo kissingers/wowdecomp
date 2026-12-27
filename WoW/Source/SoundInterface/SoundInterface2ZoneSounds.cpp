@@ -447,6 +447,14 @@ void SI2::AIMusicFinished(SESound* sound, void* param) {
     }
 }
 
+struct ScriptSoundSlot {
+    char m_name[256];
+    uint32_t m_soundId;
+};
+
+static ScriptSoundSlot s_scriptSounds[8];
+static uint32_t s_scriptSoundNext = 0;
+
 // VERIFY: 26708b3b manual
 // OFFSET: 0x004C9110
 int32_t SI2::PlaySoundFile(const char* filename, int32_t group) {
@@ -461,6 +469,32 @@ int32_t SI2::PlaySoundFile(const char* filename, int32_t group) {
 
         if (!s_enableMusic || !s_enableMusic->m_intValue) {
             return 10;
+        }
+    }
+
+    ScriptSoundSlot* slot = nullptr;
+
+    if (group == 4 && filename && *filename) {
+        for (uint32_t i = 0; i < 8; i++) {
+            if (s_scriptSounds[i].m_soundId && !SStrCmpI(s_scriptSounds[i].m_name, filename, sizeof(s_scriptSounds[i].m_name))) {
+                slot = &s_scriptSounds[i];
+                int32_t created = 0;
+                SESound* prev = SE2::GetSoundFromID(slot->m_soundId, &created);
+
+                if (prev) {
+                    prev->Stop(1, 0.0f);
+                    if (created) {
+                        SMemFree(prev, __FILE__, __LINE__, 0);
+                    }
+                }
+
+                slot->m_soundId = 0;
+                break;
+            }
+        }
+
+        if (!slot) {
+            slot = &s_scriptSounds[s_scriptSoundNext++ & 7];
         }
     }
 
@@ -482,6 +516,11 @@ int32_t SI2::PlaySoundFile(const char* filename, int32_t group) {
     sound->SetVolume(1.0f);
     sound->CompleteNonBlockingLoad();
     sound->Play();
+
+    if (slot) {
+        SStrCopy(slot->m_name, filename, sizeof(slot->m_name));
+        slot->m_soundId = sound->GetID();
+    }
 
     if (sound->IsPlaying() && group == 5) {
         SI2::sm_bLuaMusicPlaying = 1;

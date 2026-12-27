@@ -82,7 +82,9 @@ static bool MasterVolumeHandler(CVar* var, const char* oldValue, const char* val
 // VERIFY: 1f180752 auto
 // OFFSET: 0x004D0E80
 static bool SFXVolumeHandler(CVar* var, const char* oldValue, const char* value, void* arg) {
-    SE2::SetChannelGroupVolume(SI2::s_channelGroupNames[0], SStrToFloat(value));
+    float volume = SStrToFloat(value);
+    SE2::SetChannelGroupVolume(SI2::s_channelGroupNames[0], volume);
+    SE2::SetChannelGroupVolume(SI2::s_channelGroupNames[4], volume);
     return true;
 }
 
