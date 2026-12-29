@@ -18,6 +18,7 @@
 #include "WoW/Source/Ui/Calendar.h"
 #include "WoW/Source/Ui/ChatFrame.h"
 #include "WoW/Source/Ui/GuildInfo.h"
+#include "WoW/Source/Ui/LootBeam.h"
 #include "WoW/Source/Ui/TalentInfo.h"
 #include "WoW/Source/Ui/Types.h"
 #include "WoW/Source/Ui/WorldFrame.h"
@@ -526,6 +527,7 @@ void CGGameUI::RegisterGameCVars() {
     CVar::Register("alwaysShowActionBars", "Whether to always show the action bar grid", 0x10, "0", nullptr, CATEGORY_GAME, false, nullptr, false);
     g_secureAbilityToggleCVar = CVar::Register("secureAbilityToggle", "Whether you should be protected against accidentally double-clicking an aura", 0x10, "1", nullptr, CATEGORY_GAME, false, nullptr, false);
     PlayerNameRegisterCVars();
+    LootBeamRegisterCVars();
     g_combatDamageCVar = CVar::Register("CombatDamage", "Display damage numbers over hostile creatures when damaged", 0x10, "1", nullptr, CATEGORY_GAME, false, nullptr, false);
     s_cvCombatLogPeriodicSpells = CVar::Register("CombatLogPeriodicSpells", "Display damage caused by periodic effects", 0x10, "1", nullptr, CATEGORY_GAME, false, nullptr, false);
     g_petMeleeDamageCVar = CVar::Register("PetMeleeDamage", "Display pet melee damage in the world", 0x10, "1", nullptr, CATEGORY_GAME, false, nullptr, false);

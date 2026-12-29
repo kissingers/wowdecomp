@@ -107,6 +107,7 @@
 #include "WoW/Source/Ui/ItemTextFrame.h"
 #include "WoW/Source/Ui/KnowledgeBase.h"
 #include "WoW/Source/Ui/LFGInfo.h"
+#include "WoW/Source/Ui/LootBeamOptions.h"
 #include "WoW/Source/Ui/LootFrame.h"
 #include "WoW/Source/Ui/MailInfo.h"
 #include "WoW/Source/Ui/MerchantFrame.h"
@@ -1806,6 +1807,7 @@ void CGGameUI::InitializeFrameXML() {
     }
 
     BugReportRegister();
+    LootBeamOptionsRegister();
     LoadAddOns(&status);
     FrameXML_RegisterLoadProgressCallback(nullptr, nullptr, 0);
     CGGameUI::Initialize();

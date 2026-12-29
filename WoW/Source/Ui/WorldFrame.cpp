@@ -71,6 +71,7 @@
 #include "WoW/Source/Ui/CommentatorFrame.h"
 #include "WoW/Source/Ui/DressUpModelFrame.h"
 #include "WoW/Source/Ui/GameUI.h"
+#include "WoW/Source/Ui/LootBeam.h"
 #include "WoW/Source/Ui/MailInfo.h"
 #include "WoW/Source/Ui/MinimapFrame.h"
 #include "WoW/Source/Ui/NamePlateFrame.h"
@@ -1798,6 +1799,7 @@ void CGWorldFrame::OnWorldRender() {
     GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
     GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
     DayNight::RenderGlares();
+    LootBeamRender();
     PlayerNameUpdateLate();
 
     if (CWorld::enables & 0x20000000) {
@@ -2129,6 +2131,7 @@ void CGWorldFrame::OnWorldUpdate() {
 
     CGUnit_C::UpdateAllSmoothFacing();
     CheckEventWorldStateUITimerUpdate();
+    LootBeamUpdate(elapsedSec);
 }
 
 // VERIFY: 09c5961f manual
