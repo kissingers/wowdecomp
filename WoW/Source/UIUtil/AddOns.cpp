@@ -2,6 +2,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include "Engine/Source/Base/CDataStore.h"
 #include "Engine/Source/Base/Status.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
@@ -41,6 +45,15 @@ static char s_addOnAccountName[1280];
 
 // STATIC: 0x00C24918
 static bool s_addOnsInitialized;
+
+// Capture metadata when the TOC is parsed, including the initial login scan.
+// Keep this outside UIADDON so the engine structure's layout stays unchanged.
+struct AddOnTocMetadata {
+    std::string directives;
+    bool loadOnDemand;
+};
+
+static std::unordered_map<std::string, AddOnTocMetadata> s_addOnTocMetadata;
 
 // VERIFY: e4678852 auto
 // OFFSET: 0x005F4910
@@ -614,6 +627,7 @@ void ShutdownAddOns() {
     s_addons.InternalClear(0);
     s_addOnInfo.Clear();
     s_addOnStates.Clear();
+    s_addOnTocMetadata.clear();
     s_addOnsInitialized = false;
 }
 
@@ -648,6 +662,20 @@ static int32_t QSortAddOns(const void* a, const void* b) {
     }
 
     return SStrCmpI(title1, title2, STORM_MAX_STR);
+}
+
+static void RebuildAddOnInfo() {
+    s_addOnInfo.SetCount(0);
+
+    for (UIADDON* addon = s_addons.m_fulllist.Head(); addon; addon = s_addons.m_fulllist.Next(addon)) {
+        if (!addon->m_blizzard) {
+            *s_addOnInfo.New() = addon->m_key.m_str;
+        }
+    }
+
+    if (s_addOnInfo.Count() > 1) {
+        qsort(s_addOnInfo.m_data, s_addOnInfo.Count(), sizeof(const char*), QSortAddOns);
+    }
 }
 
 // VERIFY: 63f3a852 manual
@@ -760,15 +788,7 @@ void SetAddOnInfoRequest(CDataStore* msg) {
 
     DestroyBannedAddOns();
 
-    s_addOnInfo.SetCount(0);
-
-    for (UIADDON* addon = s_addons.m_fulllist.Head(); addon; addon = s_addons.m_fulllist.Next(addon)) {
-        if (!addon->m_blizzard) {
-            *s_addOnInfo.New() = addon->m_key.m_str;
-        }
-    }
-
-    qsort(s_addOnInfo.m_data, s_addOnInfo.Count(), sizeof(const char*), QSortAddOns);
+    RebuildAddOnInfo();
 }
 
 // VERIFY: 6c736269 manual
@@ -1125,29 +1145,61 @@ void LoadAddOns(CStatus* status) {
     }
 }
 
-// VERIFY: b8ed8d06 manual
-// OFFSET: 0x005F86A0
-static void LoadAddOnInfo(const char* name) {
-    if (s_addons.Ptr(name)) {
-        return;
-    }
-
+static bool ReadAddOnToc(const char* name, void** data, uint32_t* size) {
     char path[260];
     SStrPrintf(path, sizeof(path), "Interface\\AddOns\\%s\\%s.toc", name, name);
+    return SFile::ReadFile(nullptr, path, data, size, 1, 1, nullptr) != 0;
+}
 
-    void* data;
-
-    if (!SFile::ReadFile(nullptr, path, &data, nullptr, 1, 1, nullptr)) {
-        return;
-    }
-
+static const char* SkipAddOnTocBOM(const void* data, uint32_t size) {
     const char* toc = static_cast<const char*>(data);
 
-    if (static_cast<uint8_t>(toc[0]) == 0xEF && static_cast<uint8_t>(toc[1]) == 0xBB && static_cast<uint8_t>(toc[2]) == 0xBF) {
+    if (size >= 3 && static_cast<uint8_t>(toc[0]) == 0xEF && static_cast<uint8_t>(toc[1]) == 0xBB && static_cast<uint8_t>(toc[2]) == 0xBF) {
         toc += 3;
     }
 
-    UIADDON* addon = s_addons.New(name, 0, 0);
+    return toc;
+}
+
+// File-reference lines already load afresh. Compare only ## directives, without
+// the BOM or line endings, so file-list edits do not replace registry entries.
+static std::string GetAddOnTocMetadata(const void* data, uint32_t size) {
+    const char* line = SkipAddOnTocBOM(data, size);
+    const char* end = static_cast<const char*>(data) + size;
+    std::string metadata;
+
+    while (line < end && *line) {
+        const char* stop = line;
+
+        while (stop < end && *stop && *stop != '\r' && *stop != '\n') {
+            stop++;
+        }
+
+        if (stop - line >= 2 && line[0] == '#' && line[1] == '#') {
+            metadata.append(line, stop);
+            metadata += '\n';
+        }
+
+        line = stop;
+
+        while (line < end && (*line == '\r' || *line == '\n')) {
+            line++;
+        }
+    }
+
+    return metadata;
+}
+
+static bool CanRefreshAddOn(const UIADDON* addon) {
+    // Login/server-managed entries cannot be restored from their TOC alone.
+    return !addon->m_secure && !addon->m_blizzard && !addon->m_signed
+        && !addon->m_hasPublicKey && addon->m_status == 1;
+}
+
+// Parse into either the live registry or a staging table. Reload commits a
+// replacement only after the full TOC has parsed and passed the security gate.
+static UIADDON* ParseAddOnInfo(TSHashTable<UIADDON, HASHKEY_STRI>& registry, const char* name, const char* toc) {
+    UIADDON* addon = registry.New(name, 0, 0);
     addon->SetMetadata("Title", name);
     addon->m_numFiles = FrameXML_GuessNumFiles(toc);
 
@@ -1359,12 +1411,38 @@ static void LoadAddOnInfo(const char* name) {
         }
     }
 
-    SFile::Unload(data);
-
     if (addon->m_secure) {
         addon->LoadPublicKey();
         addon->LoadURL();
     }
+
+    return addon;
+}
+
+// VERIFY: b8ed8d06 manual (TOC parsing extracted into ParseAddOnInfo)
+// OFFSET: 0x005F86A0
+static void LoadAddOnInfo(const char* name, bool reloading = false) {
+    if (s_addons.Ptr(name)) {
+        return;
+    }
+
+    void* data;
+    uint32_t size;
+
+    if (!ReadAddOnToc(name, &data, &size)) {
+        return;
+    }
+
+    UIADDON* addon = ParseAddOnInfo(s_addons, name, SkipAddOnTocBOM(data, size));
+
+    if (reloading && !CanRefreshAddOn(addon)) {
+        // A new secure addon needs the next login's server handshake.
+        s_addons.Delete(addon);
+    } else {
+        s_addOnTocMetadata[name] = { GetAddOnTocMetadata(data, size), addon->m_loadOnDemand };
+    }
+
+    SFile::Unload(data);
 }
 
 // VERIFY: 786cc374 manual
@@ -1395,17 +1473,16 @@ static int32_t EnumAddOnsArchive(const char* fileName, void* param) {
 // OFFSET: 0x005F8F30
 static int32_t EnumAddOnsDisk(OS_FILE_DATA& data, void* param) {
     if ((data.flags & 0x10) && data.fileName[0] != '.') {
-        LoadAddOnInfo(data.fileName);
+        LoadAddOnInfo(data.fileName, param && *static_cast<const bool*>(param));
     }
 
     return 0;
 }
 
-// VERIFY: 605b03d2 manual
-// OFFSET: 0x005F8F50
-void InitializeAddOns() {
-    ListInterfaceArchive("Interface\\AddOns\\", EnumAddOnsArchive, nullptr);
-    OsFileList("Interface\\AddOns\\", "*", EnumAddOnsDisk, nullptr, 0);
+static void RebuildAddOnLoadWith() {
+    for (UIADDON* addon = s_addons.m_fulllist.Head(); addon; addon = s_addons.m_fulllist.Next(addon)) {
+        addon->m_loadWithMe.SetCount(0);
+    }
 
     for (UIADDON* addon = s_addons.m_fulllist.Head(); addon; addon = s_addons.m_fulllist.Next(addon)) {
         for (uint32_t i = 0; i < addon->m_loadWith.Count(); i++) {
@@ -1416,6 +1493,88 @@ void InitializeAddOns() {
             }
         }
     }
+}
+
+// VERIFY: 605b03d2 manual
+// OFFSET: 0x005F8F50
+void InitializeAddOns() {
+    ListInterfaceArchive("Interface\\AddOns\\", EnumAddOnsArchive, nullptr);
+    OsFileList("Interface\\AddOns\\", "*", EnumAddOnsDisk, nullptr, 0);
+    RebuildAddOnLoadWith();
+}
+
+void RefreshAddOnsForReload() {
+    if (!s_addOnsInitialized) {
+        return;
+    }
+
+    std::vector<UIADDON*> previous;
+
+    for (UIADDON* addon = s_addons.m_fulllist.Head(); addon; addon = s_addons.m_fulllist.Next(addon)) {
+        // Never invalidate an entry before UnloadAddOns saved its old variables.
+        if (addon->m_loading || addon->m_loaded) {
+            return;
+        }
+
+        previous.push_back(addon);
+    }
+
+    SFile::RebuildHash();
+    s_addOnInfo.SetCount(0);
+
+    // These arrays hold raw entry pointers. Drop every reference before any
+    // deletion, then rebuild all links once, including existing-to-new pairs.
+    for (UIADDON* addon : previous) {
+        addon->m_loadWithMe.SetCount(0);
+    }
+
+    TSHashTable<UIADDON, HASHKEY_STRI> staged;
+
+    for (UIADDON* addon : previous) {
+        if (!CanRefreshAddOn(addon)) {
+            continue;
+        }
+
+        const std::string name = addon->m_key.m_str;
+        void* data;
+        uint32_t size;
+
+        if (!ReadAddOnToc(name.c_str(), &data, &size)) {
+            s_addOnTocMetadata.erase(name);
+            s_addons.Delete(addon);
+            continue;
+        }
+
+        std::string metadata = GetAddOnTocMetadata(data, size);
+        auto cached = s_addOnTocMetadata.find(name);
+
+        if (cached != s_addOnTocMetadata.end() && cached->second.directives == metadata) {
+            addon->m_numFiles = FrameXML_GuessNumFiles(SkipAddOnTocBOM(data, size));
+            // LoadAddOns may have enabled demand loading because a manager
+            // loaded. Re-evaluate that decision against this reload's registry.
+            addon->m_loadOnDemand = cached->second.loadOnDemand;
+        } else {
+            UIADDON* replacement = ParseAddOnInfo(staged, name.c_str(), SkipAddOnTocBOM(data, size));
+
+            if (CanRefreshAddOn(replacement)) {
+                s_addons.Delete(addon);
+                staged.Unlink(replacement);
+                s_addons.Insert(replacement, name.c_str());
+                s_addOnTocMetadata[name] = { std::move(metadata), replacement->m_loadOnDemand };
+            } else {
+                // Changing ## Secure also waits for a new login. Keep the old
+                // entry and baseline rather than discarding server state.
+                staged.Delete(replacement);
+            }
+        }
+
+        SFile::Unload(data);
+    }
+
+    bool reloading = true;
+    OsFileList("Interface\\AddOns\\", "*", EnumAddOnsDisk, &reloading, 0);
+    RebuildAddOnLoadWith();
+    RebuildAddOnInfo();
 }
 
 // VERIFY: 0f76c1b3 auto
