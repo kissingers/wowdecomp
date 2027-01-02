@@ -35,22 +35,20 @@ uint32_t CalcLevelSize(uint32_t level, uint32_t width, uint32_t height, uint32_t
     uint32_t levelHeight = height >> level ? height >> level : 1;
 
     if (format == PIXEL_DXT1 || format == PIXEL_DXT3 || format == PIXEL_DXT5) {
-        if (levelWidth == 6 * levelHeight) {
-            levelHeight = levelHeight > 4 ? levelHeight : 4;
-            levelWidth = 6 * levelHeight;
-        } else {
-            levelWidth = levelWidth > 4 ? levelWidth : 4;
-            levelHeight = levelHeight > 4 ? levelHeight : 4;
-        }
+        // Each DXT face occupies whole 4x4 blocks, including partial edges.
+        const uint32_t faces = levelWidth == 6 * levelHeight ? 6 : 1;
+        const uint32_t blocksX = (levelWidth / faces + 3) / 4;
+        const uint32_t blocksY = (levelHeight + 3) / 4;
+        return faces * blocksX * blocksY * (format == PIXEL_DXT1 ? 8 : 16);
     }
 
     if (format == PIXEL_ARGB2565) {
         uint32_t pixels = levelHeight * levelWidth;
-        uint32_t alphaBytes = pixels >> 2 ? pixels >> 2 : 1;
+        uint32_t alphaBytes = (pixels + 3) / 4;
         return alphaBytes + 2 * pixels;
     }
 
-    return (levelHeight * levelWidth * GetBitDepth(format)) >> 3;
+    return static_cast<uint32_t>((uint64_t(levelHeight) * levelWidth * GetBitDepth(format)) >> 3);
 }
 
 // VERIFY: 2fcca72c auto

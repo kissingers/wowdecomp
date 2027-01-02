@@ -878,37 +878,41 @@ FMOD_RESULT SystemI::updateChannels(int delta)
 // OFFSET: 0x008D3230
 FMOD_RESULT SystemI::updateSoundGroups(int delta)
 {
-    SoundGroupI *soundgroup;
-    bool         mute = false;
+    bool mute = false;
 
-    // CoA64: locked, see SoundI::setSoundGroup (the original walks and relinks these lists unlocked).
-    FMOD_OS_CriticalSection_Enter(gSoundListCrit);
-
-    soundgroup = (SoundGroupI *)mSoundGroupUsedHead.getNext();
-    while (soundgroup != &mSoundGroupUsedHead)
+    // Async sound creation and channel starts can promote a group while
+    // this pass retires it. Hold the same lock through traversal and moves,
+    // then release it before changing any channel volumes.
     {
-        SoundGroupI *next = (SoundGroupI *)soundgroup->getNext();
-
-        soundgroup->mPlayCount = 0;
-        soundgroup->getNumPlaying(&soundgroup->mNumPlaying);
-
-        if (soundgroup->mNumPlaying)
+        LocalCriticalSection guard(gSoundListCrit, true);
+        LinkedListNode *previous = &mSoundGroupUsedHead;
+        LinkedListNode *node = previous->getNext();
+        while (node != &mSoundGroupUsedHead)
         {
-            if (soundgroup->mMaxAudibleBehavior == FMOD_SOUNDGROUP_BEHAVIOR_MUTE)
+            if (!node || node == &mSoundGroupFreeHead || node->getPrev() != previous ||
+                !node->getNext() || node->getNext() == &mSoundGroupFreeHead)
             {
-                mute = true;
+                return FMOD_ERR_INVALID_HANDLE;
+            }
+            SoundGroupI *group = static_cast<SoundGroupI *>(node);
+            node = node->getNext();
+            if (group->mSystem != this || group->getNumPlayingLocked(&group->mNumPlaying) != FMOD_OK)
+            {
+                return FMOD_ERR_INVALID_HANDLE;
+            }
+            group->mPlayCount = 0;
+            if (group->mNumPlaying)
+            {
+                previous = group;
+                if (group->mMaxAudibleBehavior == FMOD_SOUNDGROUP_BEHAVIOR_MUTE) mute = true;
+            }
+            else
+            {
+                group->removeNode();
+                group->addAfter(&mSoundGroupFreeHead);
             }
         }
-        else
-        {
-            soundgroup->removeNode();
-            soundgroup->addAfter(&mSoundGroupFreeHead);
-        }
-
-        soundgroup = next;
     }
-
-    FMOD_OS_CriticalSection_Leave(gSoundListCrit);
 
     if (mute)
     {
@@ -921,6 +925,7 @@ FMOD_RESULT SystemI::updateSoundGroups(int delta)
 
             if (channel->mRealChannel[0] && channel->mRealChannel[0]->mSound)
             {
+                LocalCriticalSection guard(gSoundListCrit, true);
                 SoundGroupI *soundgroup = channel->mRealChannel[0]->mSound->mSoundGroup;
 
                 if (soundgroup)
@@ -964,6 +969,7 @@ FMOD_RESULT SystemI::updateSoundGroups(int delta)
                             }
                         }
 
+                        guard.leave();
                         channel->setVolume(channel->mVolume, false);
                     }
                 }
@@ -2231,13 +2237,10 @@ FMOD_RESULT SystemI::createSoundInternal(const char *name_or_data, FMOD_MODE mod
 
         stream->setLoopPoints(waveformat.loopstart, FMOD_TIMEUNIT_PCM, waveformat.loopend, FMOD_TIMEUNIT_PCM);
 
-        if (!stream->mSoundGroupNode.getData())
+        result = stream->ensureSoundGroup();
+        if (result != FMOD_OK)
         {
-            result = stream->setSoundGroup(mSoundGroup);
-            if (result != FMOD_OK)
-            {
-                return result;
-            }
+            return result;
         }
 
         stream->mChannel = FMOD_Object_Calloc(ChannelStream);
@@ -2298,17 +2301,14 @@ FMOD_RESULT SystemI::createSoundInternal(const char *name_or_data, FMOD_MODE mod
             substream->mSubSoundParent   = stream;
             substream->mSubSoundShared   = substream;
 
-            if (!substream->mSoundGroupNode.getData())
+            result = substream->ensureSoundGroup();
+            if (result != FMOD_OK)
             {
-                result = substream->setSoundGroup(mSoundGroup);
-                if (result != FMOD_OK)
+                if (!(stream->mMode & FMOD_NONBLOCKING))
                 {
-                    if (!(stream->mMode & FMOD_NONBLOCKING))
-                    {
-                        stream->release();
-                    }
-                    return result;
+                    stream->release();
                 }
+                return result;
             }
 
             for (count = 0; count < numsubsounds; count++)
@@ -2689,13 +2689,10 @@ FMOD_RESULT SystemI::createSoundInternal(const char *name_or_data, FMOD_MODE mod
                 }
             }
 
-            if (!sample->mSoundGroupNode.getData())
+            result = sample->ensureSoundGroup();
+            if (result != FMOD_OK)
             {
-                result = sample->setSoundGroup(mSoundGroup);
-                if (result != FMOD_OK)
-                {
-                    return result;
-                }
+                return result;
             }
 
             if (!numsubsounds && count == 0)
@@ -7530,7 +7527,6 @@ FMOD_RESULT SystemI::createSoundGroup(const char *name, SoundGroupI **soundgroup
         return FMOD_ERR_MEMORY;
     }
 
-    newsoundgroup->addAfter(&mSoundGroupFreeHead);
     newsoundgroup->mSystem = this;
 
     if (name)
@@ -7538,6 +7534,7 @@ FMOD_RESULT SystemI::createSoundGroup(const char *name, SoundGroupI **soundgroup
         newsoundgroup->mName = FMOD_strdup(name);
         if (!newsoundgroup->mName)
         {
+            FMOD_Memory_Free(newsoundgroup);
             return FMOD_ERR_MEMORY;
         }
     }
@@ -7546,6 +7543,9 @@ FMOD_RESULT SystemI::createSoundGroup(const char *name, SoundGroupI **soundgroup
         newsoundgroup->mName = 0;
     }
 
+    // The master is created before the async worker lock is initialized.
+    LocalCriticalSection guard(gSoundListCrit, gSoundListCrit != 0);
+    newsoundgroup->addAfter(&mSoundGroupFreeHead);
     *soundgroup = newsoundgroup;
 
     return FMOD_OK;
@@ -7603,11 +7603,12 @@ FMOD_RESULT SystemI::playSound(FMOD_CHANNELINDEX channelid, SoundI *sound, bool 
         return FMOD_ERR_FORMAT;
     }
 
+    LocalCriticalSection soundListGuard(gSoundListCrit, true);
     if (sound->mSoundGroup && sound->mSoundGroup->mMaxAudible >= 0)
     {
         int numplaying;
 
-        result = sound->mSoundGroup->getNumPlaying(&numplaying);
+        result = sound->mSoundGroup->getNumPlayingLocked(&numplaying);
         if (result != FMOD_OK)
         {
             return result;
@@ -7650,6 +7651,7 @@ FMOD_RESULT SystemI::playSound(FMOD_CHANNELINDEX channelid, SoundI *sound, bool 
         }
     }
 
+    soundListGuard.leave();
     result = findChannel(channelid, sound, &chan);
     if (result != FMOD_OK)
     {

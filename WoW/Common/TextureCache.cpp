@@ -34,11 +34,16 @@ static void FreeRequest(CAsyncObject* object) {
 // OFFSET: 0x004F2B70
 static void LoadSuccessCallback(void* param) {
     CACHEENTRY* entry = static_cast<CACHEENTRY*>(param);
+    CAsyncObject* object = entry->m_asyncObject;
+    const bool readFailed = object && object->m_readFailed != 0;
 
-    AsyncFileReadDestroyObject(entry->m_asyncObject);
+    AsyncFileReadDestroyObject(object);
     BLPHeader* header = entry->m_data;
     entry->m_asyncObject = nullptr;
-    CBLPFile::ValidateHeader(*header);
+    if (readFailed || !header || entry->m_size < offsetof(BLPHeader, m_extended) || !CBLPFile::ValidateHeader(*header)) {
+        entry->m_loadFailed = 1;
+        return;
+    }
 
     entry->m_info.m_alphaSize = header->m_alphaSize;
     entry->m_info.m_opaque = header->m_alphaSize == 0;
@@ -149,9 +154,22 @@ void TextureCacheComputeLoadProgress(HTEXTURECACHE handle, int64_t& local, int64
     }
 }
 
+static void TextureCacheFreeEntry(CACHEENTRY* entry) {
+    const uint32_t handle = entry->m_memHandle;
+    s_cacheTable.Unlink(entry);
+    entry->~CACHEENTRY();
+    ObjectFree(*s_entryHeap, handle);
+}
+
 // VERIFY: 89bf2f8e manual
 // OFFSET: 0x004F2E20
 void TextureCacheDestroy() {
+    // The component worker has stopped. Drain both hash links and cancel
+    // outstanding reads before ObjectAllocDestroy releases the backing pages.
+    // TSHashTable::Clear would use the wrong allocator for these entries.
+    while (CACHEENTRY* entry = s_cacheTable.Head()) {
+        TextureCacheFreeEntry(entry);
+    }
     delete s_entryHeap;
     s_entryHeap = nullptr;
 }
@@ -256,15 +274,12 @@ static CACHEENTRY* TextureCacheAllocEntry() {
 void TextureCacheDestroyTexture(HTEXTURECACHE handle) {
     CACHEENTRY* entry = handle;
 
-    if (!entry) {
+    if (!entry || !s_entryHeap) {
         return;
     }
 
     if (--entry->m_refCount <= 0) {
-        s_cacheTable.Unlink(entry);
-        uint32_t* heap = s_entryHeap;
-        entry->~CACHEENTRY();
-        ObjectFree(*heap, entry->m_memHandle);
+        TextureCacheFreeEntry(entry);
     }
 }
 
@@ -280,6 +295,9 @@ HTEXTURECACHE TextureCacheCreateTexture(const char* fileName) {
     }
 
     entry = TextureCacheAllocEntry();
+    if (!entry) {
+        return nullptr;
+    }
     s_cacheTable.Insert(entry, hashval, s_cacheKey);
     SStrCopy(entry->m_fileName, fileName, sizeof(entry->m_fileName));
     entry->m_refCount++;

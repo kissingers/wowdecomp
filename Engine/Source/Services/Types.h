@@ -25,7 +25,7 @@ class CAsyncObject {
     /* 0023 */ int8_t m_isCurrent;
     /* 0024 */ int8_t m_char24;
     /* 0025 */ int8_t m_char25;
-    /* 0026 */ uint16_t m_padding;
+    /* 0026 */ uint16_t m_readFailed;
     /* 0028 */ TSLink<CAsyncObject> m_link;
 
     int32_t IsPending();

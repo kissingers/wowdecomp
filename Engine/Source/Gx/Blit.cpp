@@ -325,11 +325,8 @@ uint32_t CalcRowStride(BlitFormat format, uint32_t width, uint32_t height) {
     }
 
     if (format >= BlitFormat_Dxt1 && format <= BlitFormat_Dxt5) {
-        if (width == 6 * height) {
-            width = 6 * (height > 4 ? height : 4);
-        } else if (width <= 4) {
-            width = 4;
-        }
+        const uint32_t faces = width == 6 * height ? 6 : 1;
+        return BYTES_PER_BLOCK[format] * faces * ((width / faces + 3) / 4);
     }
 
     return BYTES_PER_BLOCK[format] * (width >> PIXELS_PER_BLOCK_SHIFT[format]);
@@ -958,10 +955,9 @@ void Blit_DxtUnaligned(const C2iVector& size, const Block* in, uint32_t inStride
         for (int32_t y = 0; y < height; y += 4) {
             const Block* block = reinterpret_cast<const Block*>(reinterpret_cast<const uint8_t*>(in) + inStride * (y >> 2));
             Pixel* rows[4];
-            rows[0] = out;
-            rows[1] = reinterpret_cast<Pixel*>(reinterpret_cast<uint8_t*>(out) + outStride);
-            rows[2] = reinterpret_cast<Pixel*>(reinterpret_cast<uint8_t*>(out) + 2 * outStride);
-            rows[3] = reinterpret_cast<Pixel*>(reinterpret_cast<uint8_t*>(out) + 3 * outStride);
+            for (int32_t row = 0; row < 4 && y + row < height; ++row) {
+                rows[row] = reinterpret_cast<Pixel*>(reinterpret_cast<uint8_t*>(out) + (y + row) * outStride);
+            }
 
             for (int32_t x = 0; x < width; x += 4) {
                 int32_t right = width - 1 - x;
@@ -980,7 +976,7 @@ void Blit_DxtUnaligned(const C2iVector& size, const Block* in, uint32_t inStride
             }
         }
 
-        in += width;
+        in += (width + 3) / 4;
         out += width;
     }
 }

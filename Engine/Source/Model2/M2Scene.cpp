@@ -1639,14 +1639,14 @@ void CM2ModelHeap::Delete(CM2Model* model) {
 
 // VERIFY: 6625d3c0 auto
 // OFFSET: 0x0081F8F0
-CM2Model* CM2Scene::CreateModel(const char* fileName, uint32_t flags) {
+CM2Model* CM2Scene::CreateModel(const char* fileName, uint32_t flags, MissingModel missing) {
     if (!fileName) {
         return nullptr;
     }
 
     CM2Shared* shared = this->m_cache->CreateShared(fileName, flags);
 
-    if (!shared) {
+    if (!shared && missing == MissingModel::ErrorCube) {
         shared = this->m_cache->CreateShared("Spells\\ErrorCube.mdx", 0);
     }
 

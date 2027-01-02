@@ -348,6 +348,7 @@ CAsyncObject* AsyncFileReadAllocObject() {
     object->m_queue = nullptr;
     object->m_isProcessed = 0;
     object->m_isRead = 0;
+    object->m_readFailed = 0;
     object->m_isCurrent = 0;
     object->m_char24 = 0;
     object->m_char25 = 0;
@@ -435,12 +436,16 @@ uint32_t STORMAPI AsyncFileReadThread(void* param) {
             thread->m_currentObject = object;
             g_queueLock.Leave();
 
+            // m_size must remain the allocation size for cancellation and
+            // accounting, even if the file was truncated while queued.
+            object->m_readFailed = 1;
             for (int32_t retries = 10; retries; ) {
                 if (SFile::IsStreamingMode() && object->m_file->m_type) {
                     SFile::MakeFileLocal(object->m_file, (object->m_priority > 127) + 1, true);
                 }
 
                 if (SFileReadFile(object->m_file, object->m_buffer, object->m_size, nullptr, nullptr, 0)) {
+                    object->m_readFailed = 0;
                     break;
                 }
 

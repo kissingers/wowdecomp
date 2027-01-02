@@ -24,7 +24,9 @@ HBITMAP CLCDUtils::CreateBitmapFromBLPTex(const char* fileName, uint32_t mipLeve
 
     uint8_t* data;
     uint32_t stride;
-    image.Lock(PIXEL_ARGB8888, mipLevel, data, stride);
+    if (!image.Lock(PIXEL_ARGB8888, mipLevel, data, stride)) {
+        return nullptr;
+    }
     int32_t width = right - left;
     int32_t height;
     HBITMAP bitmap;

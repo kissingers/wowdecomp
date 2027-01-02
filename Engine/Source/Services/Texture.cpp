@@ -91,7 +91,31 @@ static int32_t s_gxTexCacheSize;
 static int32_t s_gxTexCacheMaxSize;
 
 // STATIC: 0x00B49CA0
-static uint32_t s_asyncLoadBufferUsed;
+static uint64_t s_asyncLoadBufferUsed;
+
+static uint32_t AsyncTextureBudget() {
+#if defined(_WIN64)
+    // A 2048x2048 DXT5 BLP with mips needs about 5.33 MiB.
+    return 8u << 20;
+#else
+    return 0x400000u;
+#endif
+}
+
+static bool CanStartTextureRead(uint32_t bytes) {
+    // Allow one oversized BLP through when the staging buffer is idle.
+    return !s_asyncLoadBufferUsed || s_asyncLoadBufferUsed + bytes <= AsyncTextureBudget();
+}
+
+static void FreeTextureRead(void* buffer, uint32_t bytes) {
+    // Pending requests have a file size but do not own staging memory.
+    if (!buffer) {
+        return;
+    }
+
+    s_asyncLoadBufferUsed -= bytes;
+    SMemFree(buffer, __FILE__, __LINE__, 0);
+}
 
 // STATIC: 0x00B49CA4
 static TSHashTableReuse<CTexture, HASHKEY_TEXTUREFILE> s_textureCache;
@@ -161,10 +185,10 @@ void CTextureAtlas::Update(CTexture* texture) {
 // VERIFY: 89c9895e manual
 // OFFSET: 0x004B5130
 void AsyncTextureDestroyedCallback(CAsyncObject* object) {
-    s_asyncLoadBufferUsed -= object->m_size;
     void* buffer = object->m_buffer;
+    uint32_t size = object->m_size;
     AsyncFileReadDestroyObject(object);
-    SMemFree(buffer, __FILE__, __LINE__, 0);
+    FreeTextureRead(buffer, size);
 }
 
 // VERIFY: 0a24e97f auto
@@ -263,11 +287,11 @@ MipBits* GetDefaultTexture(uint32_t width, uint32_t height) {
 void AsyncTextureFailureCallback(CTexture* texture) {
     CAsyncObject* object = texture->m_asyncObject;
     texture->m_asyncObject = nullptr;
-    s_asyncLoadBufferUsed -= object->m_size;
     void* buffer = object->m_buffer;
+    uint32_t size = object->m_size;
     object->m_userArg = nullptr;
     AsyncFileReadDestroyObject(object);
-    SMemFree(buffer, __FILE__, __LINE__, 0);
+    FreeTextureRead(buffer, size);
 }
 
 // VERIFY: 83041e31 auto
@@ -1046,9 +1070,10 @@ void CTextureAtlas::Reload() {
 
         if (!LoadBlpWithAlias(texture->m_filename, texture->m_flags & 2, &s_mipBits)) {
             GetGlobalStatusObj().Add(STATUS_ERROR, "Texture %s not loaded.\n", texture->m_filename);
+        } else {
+            this->Update(texture);
         }
 
-        this->Update(texture);
         s_pumping = 0;
     }
 
@@ -1251,28 +1276,25 @@ void FillInSolidTexture(const CImVector& color, CTexture* texture) {
 // VERIFY: f77dd4dd manual
 // OFFSET: 0x004B69E0
 void AsyncTextureHandler() {
-    uint32_t available = 0x400000 - s_asyncLoadBufferUsed;
+    auto dispatch = [](auto& list) {
+        for (CAsyncObject* object = list.Head(); !list.IsEnd(object); ) {
+            CAsyncObject* next = list.RawNext(object);
 
-    for (CAsyncObject* object = s_asyncLoadList.Head(); !s_asyncLoadList.IsEnd(object); ) {
-        CAsyncObject* next = s_asyncLoadList.RawNext(object);
+            if (CanStartTextureRead(object->m_size)) {
+                AsyncTextureProcess(object, 0);
+            } else {
+                // Keep FIFO within each priority tier so small requests do not starve a large texture.
+                return false;
+            }
 
-        if (available >= object->m_size) {
-            AsyncTextureProcess(object, 0);
-            available -= object->m_size;
+            object = next;
         }
 
-        object = next;
-    }
+        return true;
+    };
 
-    for (CAsyncObject* object = s_asyncTextureList.Head(); !s_asyncTextureList.IsEnd(object); ) {
-        CAsyncObject* next = s_asyncTextureList.RawNext(object);
-
-        if (available >= object->m_size) {
-            AsyncTextureProcess(object, 0);
-            available -= object->m_size;
-        }
-
-        object = next;
+    if (dispatch(s_asyncLoadList)) {
+        dispatch(s_asyncTextureList);
     }
 }
 
@@ -1814,11 +1836,11 @@ void UpdateTgaTexture(EGxTexCommand command, uint32_t width, uint32_t height, ui
 
 // VERIFY: c0a503e5 manual
 // OFFSET: 0x004B7BD0
-int32_t PumpBlpTextureAsync(CTexture* texture, void* data) {
+int32_t PumpBlpTextureAsync(CTexture* texture, void* data, uint32_t size) {
     CBLPFile image;
 
-    if (!image.Source(data)) {
-        texture->m_status.Add(STATUS_FATAL, "BLP Texture failure: \"%s\" invalid file version\n", texture->m_filename);
+    if (!image.Source(data, size)) {
+        texture->m_status.Add(STATUS_FATAL, "BLP Texture failure: \"%s\" invalid header or mip data\n", texture->m_filename);
         return 0;
     }
 
@@ -1906,7 +1928,7 @@ int32_t PumpBlpTextureAsync(CTexture* texture, void* data) {
 void AsyncTextureSuccessCallback(CTexture* texture) {
     CAsyncObject* object = texture->m_asyncObject;
 
-    if (!PumpBlpTextureAsync(texture, object->m_buffer)) {
+    if (!PumpBlpTextureAsync(texture, object->m_buffer, object->m_readFailed ? 0 : object->m_size)) {
         if (!texture->m_status.IsEmpty()) {
             SysMsgAdd(&texture->m_status);
         }
@@ -1915,8 +1937,7 @@ void AsyncTextureSuccessCallback(CTexture* texture) {
     }
 
     texture->m_asyncObject = nullptr;
-    s_asyncLoadBufferUsed -= object->m_size;
-    SMemFree(object->m_buffer, __FILE__, __LINE__, 0);
+    FreeTextureRead(object->m_buffer, object->m_size);
     object->m_userArg = nullptr;
     AsyncFileReadDestroyObject(object);
 }
@@ -1999,6 +2020,8 @@ int32_t LoadBlpMips(char* fileName, char* extension, int32_t flags, MipBits** im
     *images = TextureAllocMippedImg(format, image.m_header.m_width, image.m_header.m_height);
 
     if (!image.LockChain2(fileName, format, *images, 0, 0)) {
+        TextureFreeMippedImg(*images);
+        *images = nullptr;
         return 0;
     }
 
@@ -2169,8 +2192,7 @@ CTexture::~CTexture() {
             void* buffer = this->m_asyncObject->m_buffer;
 
             if (AsyncFile::Cancel(this->m_asyncObject, AsyncTextureDestroyedCallback)) {
-                s_asyncLoadBufferUsed -= this->m_asyncObject->m_size;
-                SMemFree(buffer, __FILE__, __LINE__, 0);
+                FreeTextureRead(buffer, this->m_asyncObject->m_size);
             }
         }
     }
@@ -2210,19 +2232,24 @@ CTexture* CreateBlpSync(const char* fileName, char* extension, uint32_t flags, C
     }
 
     SStrCopy(texture->m_filename, fileName, STORM_MAX_STR);
-    uint32_t size = SFileGetFileSize(file, nullptr);
-    void* data = SMemAlloc(size, __FILE__, __LINE__, 0);
+    uint32_t sizeHigh = 0;
+    const uint32_t size = SFileGetFileSize(file, &sizeHigh);
+    void* data = !sizeHigh && size && size <= (512u << 20) ? SMemAlloc(size, __FILE__, __LINE__, 0) : nullptr;
+    uint32_t bytesRead = 0;
 
-    if (!SFileReadFile(file, data, size, nullptr, nullptr, 0)) {
+    if (data && !SFileReadFile(file, data, size, &bytesRead, nullptr, 0)) {
+        bytesRead = 0;
         DebugLog("CreateBlpTexture() failed read: %s.\n", fileName);
     }
 
-    if (!PumpBlpTextureAsync(texture, data)) {
+    if (!PumpBlpTextureAsync(texture, data, bytesRead)) {
         FillInSolidTexture(*reinterpret_cast<const CImVector*>(&s_defaultColor), texture);
     }
 
     SFileCloseFile(file);
-    SMemFree(data, __FILE__, __LINE__, 0);
+    if (data) {
+        SMemFree(data, __FILE__, __LINE__, 0);
+    }
 
     return texture;
 }
@@ -2242,6 +2269,14 @@ CTexture* CreateBlpAsync(char* extension, const char* fileName, uint32_t flags, 
     }
 
     if (!file) {
+        return nullptr;
+    }
+
+    uint32_t sizeHigh = 0;
+    const uint32_t fileSize = SFileGetFileSize(file, &sizeHigh);
+    // Reject empty, >4 GiB, or corrupt oversized textures before allocation.
+    if (sizeHigh || !fileSize || fileSize > (512u << 20)) {
+        SFileCloseFile(file);
         return nullptr;
     }
 
@@ -2281,7 +2316,7 @@ CTexture* CreateBlpAsync(char* extension, const char* fileName, uint32_t flags, 
     texture->m_asyncObject->m_userPostloadCallback = reinterpret_cast<void*>(AsyncTextureSuccessCallback);
     texture->m_asyncObject->m_userPostUnloadCallback = reinterpret_cast<void*>(AsyncTextureFailureCallback);
     texture->m_asyncObject->m_file = file;
-    texture->m_asyncObject->m_size = SFileGetFileSize(file, nullptr);
+    texture->m_asyncObject->m_size = fileSize;
 
     if (blobTexture) {
         texture->m_asyncObject->m_priority = 131;
@@ -2293,8 +2328,8 @@ CTexture* CreateBlpAsync(char* extension, const char* fileName, uint32_t flags, 
 
     CAsyncObject* object = texture->m_asyncObject;
 
-    if (0x400000 - s_asyncLoadBufferUsed < object->m_size) {
-        s_asyncTextureList.LinkNode(object, 2, nullptr);
+    if (s_asyncLoadList.Head() || s_asyncTextureList.Head() || !CanStartTextureRead(object->m_size)) {
+        s_asyncTextureList.LinkToTail(object);
     } else {
         AsyncTextureProcess(object, 0);
     }

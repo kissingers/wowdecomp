@@ -82,8 +82,8 @@ FMOD_RESULT OutputWASAPI::enumerateDefaultDevices(IMMDeviceEnumerator *pEnumerat
     HRESULT          hr;
     IMMDevice       *device      = NULL;
     IPropertyStore  *properties  = NULL;
-    PROPVARIANT      description;
-    PROPVARIANT      friendlyname;
+    PROPVARIANT      description = {};
+    PROPVARIANT      friendlyname = {};
     char             name[512] = {0};
 
     hr = pEnumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
@@ -210,11 +210,13 @@ FMOD_RESULT OutputWASAPI::enumerate()
     IMMDeviceCollection  *collection  = NULL;
     IMMDevice            *device      = NULL;
     IPropertyStore       *properties  = NULL;
-    PROPVARIANT           description;
-    PROPVARIANT           friendlyname;
+    PROPVARIANT           description = {};
+    PROPVARIANT           friendlyname = {};
     UINT                  numdevices  = 0;
     UINT                  count;
     int                   i;
+    const char           *defaultRenderName = NULL;
+    const char           *defaultCaptureName = NULL;
 
     if (!mCoInitialized)
     {
@@ -257,6 +259,11 @@ FMOD_RESULT OutputWASAPI::enumerate()
         goto Exit;
     }
 
+    // During device changes Windows can report active endpoints without a default.
+    // Only compare with an actual default, even after other endpoints fill slot 0.
+    defaultRenderName = mNumRenderDrivers ? mRenderDrivers[0].name : NULL;
+    defaultCaptureName = mNumCaptureDrivers ? mCaptureDrivers[0].name : NULL;
+
     if (enumerator->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &collection) < 0)
     {
         result = FMOD_ERR_OUTPUT_INIT;
@@ -296,12 +303,26 @@ FMOD_RESULT OutputWASAPI::enumerate()
 
         sprintf(name, "%S (%S)", description.pwszVal, friendlyname.pwszVal);
 
-        device->QueryInterface(IID_IMMEndpoint, (void **)&endpoint);
-        endpoint->GetDataFlow(&dataflow);
+        HRESULT hr = device->QueryInterface(IID_IMMEndpoint, (void **)&endpoint);
+        if (SUCCEEDED(hr) && endpoint)
+        {
+            hr = endpoint->GetDataFlow(&dataflow);
+            endpoint->Release();
+        }
+        else
+        {
+            hr = E_NOINTERFACE;
+        }
+
+        if (FAILED(hr))
+        {
+            result = FMOD_ERR_OUTPUT_INIT;
+            goto Exit;
+        }
 
         if ((dataflow == eRender || dataflow == eAll) && mNumRenderDrivers < FMOD_OUTPUT_MAXDRIVERS)
         {
-            if (FMOD_strcmp(name, mRenderDrivers[0].name))
+            if (!defaultRenderName || FMOD_strcmp(name, defaultRenderName))
             {
                 mRenderDrivers[mNumRenderDrivers].name = (char *)FMOD_Memory_Calloc(FMOD_strlen(name) + 1);
                 FMOD_strncpy(mRenderDrivers[mNumRenderDrivers].name, name, FMOD_strlen(name));
@@ -316,7 +337,8 @@ FMOD_RESULT OutputWASAPI::enumerate()
             }
         }
 
-        if ((dataflow == eCapture || dataflow == eAll) && mNumCaptureDrivers < FMOD_OUTPUT_MAXDRIVERS && FMOD_strcmp(name, mCaptureDrivers[0].name))
+        if ((dataflow == eCapture || dataflow == eAll) && mNumCaptureDrivers < FMOD_OUTPUT_MAXDRIVERS
+            && (!defaultCaptureName || FMOD_strcmp(name, defaultCaptureName)))
         {
             mCaptureDrivers[mNumCaptureDrivers].name = (char *)FMOD_Memory_Calloc(FMOD_strlen(name) + 1);
             FMOD_strncpy(mCaptureDrivers[mNumCaptureDrivers].name, name, FMOD_strlen(name));

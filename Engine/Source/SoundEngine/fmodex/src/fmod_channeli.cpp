@@ -9,6 +9,7 @@
 #include "fmod_dspi.h"
 #include "fmod_dsp_filter.h"
 #include "fmod_listener.h"
+#include "fmod_localcriticalsection.h"
 #include "fmod_output.h"
 #include "fmod_output_emulated.h"
 #include "fmod_reverbi.h"
@@ -1104,15 +1105,14 @@ FMOD_RESULT ChannelI::play(SoundI *sound, bool paused, bool reset, bool startmut
         return result;
     }
 
-    sound->mNumAudible++;
-
-    if (sound->mSoundGroup && mSystem)
     {
-        // CoA64: locked, see SoundI::setSoundGroup.
-        FMOD_OS_CriticalSection_Enter(SystemI::gSoundListCrit);
-        sound->mSoundGroup->removeNode();
-        sound->mSoundGroup->addAfter(&mSystem->mSoundGroupUsedHead);
-        FMOD_OS_CriticalSection_Leave(SystemI::gSoundListCrit);
+        LocalCriticalSection guard(SystemI::gSoundListCrit, true);
+        sound->mNumAudible++;
+        if (sound->mSoundGroup && mSystem)
+        {
+            sound->mSoundGroup->removeNode();
+            sound->mSoundGroup->addAfter(&mSystem->mSoundGroupUsedHead);
+        }
     }
 
     if (reset)
@@ -1984,6 +1984,7 @@ FMOD_RESULT ChannelI::stopEx(bool refstamp, bool updatelist, bool resetcallbacks
 
         if (mRealChannel[count]->mSound)
         {
+            LocalCriticalSection guard(SystemI::gSoundListCrit, true);
             mRealChannel[count]->mSound->mNumAudible--;
         }
     }

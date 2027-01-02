@@ -2238,6 +2238,29 @@ uint32_t CM2Model::GetNumPrimitives() {
     return primitives;
 }
 
+template <class T>
+static const M2Array<T>& M2LoadedTrackKeys(const CM2Model* model,
+    const M2ModelBoneSeq& sequence, const M2Track<T>& track) {
+    static const M2Array<T> empty{};
+    if (!track.m_sequenceKeys.m_count) {
+        return empty;
+    }
+    const M2Data* data = model->m_shared->m_data;
+    const uint32_t animIndex = track.m_loopIndex == 0xFFFF ? sequence.m_animIndex : 0;
+    const uint32_t keyIndex = animIndex < track.m_sequenceKeys.m_count ? animIndex : 0;
+    const uint32_t timeIndex = animIndex < track.m_sequenceTimes.m_count ? animIndex : 0;
+    if (keyIndex != timeIndex || (track.m_loopIndex == 0xFFFF
+        && (keyIndex >= data->m_sequences.m_count || !(data->m_sequences[keyIndex].m_flags & 0x20)))
+        || (track.m_loopIndex != 0xFFFF && track.m_loopIndex >= data->m_loops.m_count)) {
+        return empty;
+    }
+    const M2Array<T>& keys = track.m_sequenceKeys[keyIndex];
+    const uint32_t timeCount = track.m_sequenceTimes.m_count ? track.m_sequenceTimes[timeIndex].m_count : 0;
+    // A rejected first animation has no previous pose. Return an empty channel
+    // so all consumers use their normal defaults rather than raw file offsets.
+    return timeCount > keys.m_count ? empty : keys;
+}
+
 // VERIFY: 89dd83b7 manual
 // OFFSET: 0x008284D0
 void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint32_t& key0, uint32_t& key1, float& ratio) {
@@ -2245,7 +2268,8 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
     uint32_t animIndex = sequence->m_animIndex;
     uint32_t animCount = track.m_sequenceTimes.m_count;
 
-    if (!animCount) {
+    if (!animCount || (track.m_loopIndex != 0xFFFF
+        && track.m_loopIndex >= this->m_shared->m_data->m_loops.m_count)) {
         key1 = 0;
         key0 = 0;
         ratio = 0.0f;
@@ -2257,6 +2281,13 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
         animIndex = 0;
     } else if (animIndex >= animCount) {
         animIndex = 0;
+    }
+
+    if (track.m_loopIndex == 0xFFFF && (animIndex >= this->m_shared->m_data->m_sequences.m_count
+        || !(this->m_shared->m_data->m_sequences[animIndex].m_flags & 0x20))) {
+        key0 = key1 = 0;
+        ratio = 0.0f;
+        return;
     }
 
     M2Array<uint32_t>& times = track.m_sequenceTimes[animIndex];
@@ -2327,7 +2358,8 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
     } else {
         key0 = key;
         key1 = key + 1;
-        ratio = static_cast<float>(time - keys[key]) / static_cast<float>(keys[key + 1] - keys[key]);
+        ratio = keys[key + 1] > keys[key]
+            ? static_cast<float>(time - keys[key]) / static_cast<float>(keys[key + 1] - keys[key]) : 0.0f;
     }
 }
 
@@ -2353,8 +2385,7 @@ static inline C4Quaternion UnpackCompQuatSSE(const M2CompQuat& k) {
 // OFFSET: 0x00828680
 template <>
 void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone, const M2Track<M2CompQuat>& track, M2ModelTrack<C4Quaternion>& modelTrack, const C4Quaternion& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<M2CompQuat>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<M2CompQuat>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
 
     if (keys.m_count) {
         uint32_t key1;
@@ -2401,8 +2432,7 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<M2CompQuat>& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<M2CompQuat>& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         C4Quaternion blend;
 
         if (blendKeys.m_count) {
@@ -3314,8 +3344,7 @@ void CM2Model::TransformVerticesOneBone_sse(CM2Model* model, M2SkinSection* sect
 // OFFSET: 0x0082AD50
 template <>
 void M2AnimateTrack<C4Quaternion, C4Quaternion>(CM2Model* model, M2ModelBone* bone, const M2Track<C4Quaternion>& track, M2ModelTrack<C4Quaternion>& modelTrack, const C4Quaternion& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<C4Quaternion>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<C4Quaternion>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
 
     if (keys.m_count) {
         uint32_t key1;
@@ -3337,8 +3366,7 @@ void M2AnimateTrack<C4Quaternion, C4Quaternion>(CM2Model* model, M2ModelBone* bo
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<C4Quaternion>& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<C4Quaternion>& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         C4Quaternion blend;
 
         if (blendKeys.m_count) {
@@ -3358,8 +3386,7 @@ void M2AnimateTrack<C4Quaternion, C4Quaternion>(CM2Model* model, M2ModelBone* bo
 // OFFSET: 0x0082AF40
 template <>
 void M2AnimateTrack<fixed16, float>(CM2Model* model, M2ModelBone* bone, const M2Track<fixed16>& track, M2ModelTrack<float>& modelTrack, const float& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<fixed16>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<fixed16>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
 
     if (keys.m_count) {
         uint32_t key1;
@@ -3382,8 +3409,7 @@ void M2AnimateTrack<fixed16, float>(CM2Model* model, M2ModelBone* bone, const M2
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<fixed16>& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<fixed16>& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         float blend;
 
         if (blendKeys.m_count) {
@@ -3404,8 +3430,7 @@ void M2AnimateTrack<fixed16, float>(CM2Model* model, M2ModelBone* bone, const M2
 // OFFSET: 0x0082B0A0
 template <>
 void M2AnimateTrack<C3Vector, C3Vector>(CM2Model* model, M2ModelBone* bone, const M2Track<C3Vector>& track, M2ModelTrack<C3Vector>& modelTrack, const C3Vector& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<C3Vector>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<C3Vector>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
 
     if (keys.m_count) {
         uint32_t key1;
@@ -3431,8 +3456,7 @@ void M2AnimateTrack<C3Vector, C3Vector>(CM2Model* model, M2ModelBone* bone, cons
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<C3Vector>& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<C3Vector>& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         C3Vector blend;
 
         if (blendKeys.m_count) {
@@ -3459,8 +3483,7 @@ void M2AnimateTrack<C3Vector, C3Vector>(CM2Model* model, M2ModelBone* bone, cons
 // OFFSET: 0x0082B270
 template <>
 void M2AnimateTrack<uint8_t, uint8_t>(CM2Model* model, M2ModelBone* bone, const M2Track<uint8_t>& track, M2ModelTrack<uint8_t>& modelTrack, const uint8_t& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<uint8_t>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<uint8_t>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
     uint32_t key1;
     float ratio;
 
@@ -3482,9 +3505,7 @@ void M2AnimateTrack<uint8_t, uint8_t>(CM2Model* model, M2ModelBone* bone, const 
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-
-        if (track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0].m_count) {
+        if (M2LoadedTrackKeys(model, bone->m_secondarySequence, track).m_count) {
             model->FindKey(&bone->m_secondarySequence, track, modelTrack.m_secondaryKey, key1, ratio);
         }
     }
@@ -3494,8 +3515,7 @@ void M2AnimateTrack<uint8_t, uint8_t>(CM2Model* model, M2ModelBone* bone, const 
 // OFFSET: 0x0082B340
 template <>
 void M2AnimateTrack<float, float>(CM2Model* model, M2ModelBone* bone, const M2Track<float>& track, M2ModelTrack<float>& modelTrack, const float& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<float>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<float>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
     uint32_t key1;
     float ratio;
 
@@ -3518,8 +3538,7 @@ void M2AnimateTrack<float, float>(CM2Model* model, M2ModelBone* bone, const M2Tr
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<float>& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<float>& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         float blend;
 
         if (blendKeys.m_count) {
@@ -3538,8 +3557,7 @@ void M2AnimateTrack<float, float>(CM2Model* model, M2ModelBone* bone, const M2Tr
 // OFFSET: 0x0082B460
 template <>
 void M2AnimateSplineTrack<M2SplineKey<C3Vector>, C3Vector>(CM2Model* model, M2ModelBone* bone, const M2Track<M2SplineKey<C3Vector> >& track, M2ModelTrack<C3Vector>& modelTrack, const C3Vector& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<M2SplineKey<C3Vector> >& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<M2SplineKey<C3Vector> >& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
     uint32_t key1;
     float ratio;
 
@@ -3597,8 +3615,7 @@ void M2AnimateSplineTrack<M2SplineKey<C3Vector>, C3Vector>(CM2Model* model, M2Mo
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<M2SplineKey<C3Vector> >& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<M2SplineKey<C3Vector> >& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         C3Vector blend;
 
         if (blendKeys.m_count) {
@@ -3646,8 +3663,7 @@ void M2AnimateSplineTrack<M2SplineKey<C3Vector>, C3Vector>(CM2Model* model, M2Mo
 // OFFSET: 0x0082B8A0
 template <>
 void M2AnimateSplineTrack<M2SplineKey<float>, float>(CM2Model* model, M2ModelBone* bone, const M2Track<M2SplineKey<float> >& track, M2ModelTrack<float>& modelTrack, const float& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<M2SplineKey<float> >& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<M2SplineKey<float> >& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
     uint32_t key1;
     float ratio;
 
@@ -3689,8 +3705,7 @@ void M2AnimateSplineTrack<M2SplineKey<float>, float>(CM2Model* model, M2ModelBon
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-        M2Array<M2SplineKey<float> >& blendKeys = track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0];
+        const M2Array<M2SplineKey<float> >& blendKeys = M2LoadedTrackKeys(model, bone->m_secondarySequence, track);
         float blend;
 
         if (blendKeys.m_count) {
@@ -3719,8 +3734,7 @@ void M2AnimateSplineTrack<M2SplineKey<float>, float>(CM2Model* model, M2ModelBon
 // OFFSET: 0x0082BB50
 template <>
 void M2AnimateTrack<uint16_t, uint16_t>(CM2Model* model, M2ModelBone* bone, const M2Track<uint16_t>& track, M2ModelTrack<uint16_t>& modelTrack, const uint16_t& defaultValue) {
-    uint32_t animIndex = bone->m_sequence.m_animIndex;
-    M2Array<uint16_t>& keys = track.m_sequenceKeys[animIndex < track.m_sequenceKeys.m_count ? animIndex : 0];
+    const M2Array<uint16_t>& keys = M2LoadedTrackKeys(model, bone->m_sequence, track);
     uint32_t key1;
     float ratio;
 
@@ -3742,9 +3756,7 @@ void M2AnimateTrack<uint16_t, uint16_t>(CM2Model* model, M2ModelBone* bone, cons
     }
 
     if (bone->m_blendFactor != 0.0f && track.m_loopIndex == 0xFFFF) {
-        uint32_t blendIndex = bone->m_secondarySequence.m_animIndex;
-
-        if (track.m_sequenceKeys[blendIndex < track.m_sequenceKeys.m_count ? blendIndex : 0].m_count) {
+        if (M2LoadedTrackKeys(model, bone->m_secondarySequence, track).m_count) {
             model->FindKey(&bone->m_secondarySequence, track, modelTrack.m_secondaryKey, key1, ratio);
         }
     }
