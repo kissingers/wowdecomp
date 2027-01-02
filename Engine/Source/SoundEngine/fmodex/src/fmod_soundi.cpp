@@ -130,6 +130,8 @@ SoundI::SoundI()
     mPostCallbackSound       = 0;
     mFlags                   = 0;
 
+    mSoundGroup              = 0;
+    mNumAudible              = 0;
     mSoundGroupNode.initNode();
 }
 
@@ -718,6 +720,7 @@ FMOD_RESULT SoundI::release(bool freethis)
     {
         removeNode();
         mSoundGroupNode.removeNode();
+        mSoundGroup = 0;
     }
     FMOD_OS_CriticalSection_Leave(mSystem->gSoundListCrit);
 
@@ -2140,23 +2143,32 @@ FMOD_RESULT SoundI::seekData(unsigned int position)
 // OFFSET: 0x008E1AC0
 FMOD_RESULT SoundI::setSoundGroup(SoundGroupI *soundgroup)
 {
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
+    return setSoundGroupLocked(soundgroup ? soundgroup : mSystem->mSoundGroup);
+}
+
+FMOD_RESULT SoundI::ensureSoundGroup()
+{
+    // A nonblocking load may already have been assigned to a sound kit.
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
+    return mSoundGroupNode.getData() ? FMOD_OK : setSoundGroupLocked(mSystem->mSoundGroup);
+}
+
+FMOD_RESULT SoundI::setSoundGroupLocked(SoundGroupI *soundgroup)
+{
+    if (!soundgroup || soundgroup->mSystem != mSystem)
+    {
+        return FMOD_ERR_INVALID_HANDLE;
+    }
+
+    // Membership and the group's used/free link must change atomically
+    // with respect to SystemI::updateSoundGroups on the game thread.
+    mSoundGroupNode.removeNode();
     mSoundGroup = soundgroup;
-    if (!mSoundGroup)
-    {
-        mSoundGroup = mSystem->mSoundGroup;
-    }
-
-    FMOD_OS_CriticalSection_Enter(mSystem->gSoundListCrit);
-    {
-        mSoundGroupNode.removeNode();
-        mSoundGroupNode.addBefore(&mSoundGroup->mSoundHead);
-        mSoundGroupNode.setData(this);
-
-        // CoA64: relinked under the lock (the original does it after Leave); the NONBLOCKING thread races updateSoundGroups.
-        mSoundGroup->removeNode();
-        mSoundGroup->addAfter(&mSystem->mSoundGroupUsedHead);
-    }
-    FMOD_OS_CriticalSection_Leave(mSystem->gSoundListCrit);
+    mSoundGroupNode.addBefore(&mSoundGroup->mSoundHead);
+    mSoundGroupNode.setData(this);
+    mSoundGroup->removeNode();
+    mSoundGroup->addAfter(&mSystem->mSoundGroupUsedHead);
 
     return FMOD_OK;
 }
@@ -2186,6 +2198,7 @@ FMOD_RESULT SoundI::getSoundGroup(SoundGroupI **soundgroup)
         return FMOD_ERR_INVALID_PARAM;
     }
 
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
     *soundgroup = mSoundGroup;
 
     return FMOD_OK;

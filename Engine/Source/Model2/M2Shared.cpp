@@ -4,6 +4,7 @@
 #include <malloc.h>
 #include <new>
 #include <typeinfo>
+#include <unordered_set>
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Base/Handle.h"
 #include "Engine/Source/Base/SIMD.h"
@@ -16,6 +17,7 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2Model.h"
+#include "Engine/Source/Model2/M2SequenceData.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "Engine/Source/Services/AsyncFile.h"
 #include "Engine/Source/Services/Texture.h"
@@ -34,7 +36,7 @@ static uint16_t SafeCoordCombo(const M2Data* data, uint32_t index) {
 static const uint32_t s_skinProfileBoneCounts[4] = { 256, 64, 53, 21 };
 
 // STATIC: 0x00AF59D8
-static uint32_t s_sequenceIndex = 0xFFFFFFFF;
+static thread_local uint32_t s_sequenceIndex = 0xFFFFFFFF;
 
 // STATIC: 0x00AF59E8
 static const EGxTexOp s_alphaOps[8] = { static_cast<EGxTexOp>(3), static_cast<EGxTexOp>(0), static_cast<EGxTexOp>(3), static_cast<EGxTexOp>(2), static_cast<EGxTexOp>(1), static_cast<EGxTexOp>(3), static_cast<EGxTexOp>(3), static_cast<EGxTexOp>(3) };
@@ -42,11 +44,58 @@ static const EGxTexOp s_alphaOps[8] = { static_cast<EGxTexOp>(3), static_cast<EG
 // STATIC: 0x00AF5A08
 static const EGxTexOp s_colorOps[8] = { static_cast<EGxTexOp>(0), static_cast<EGxTexOp>(0), static_cast<EGxTexOp>(4), static_cast<EGxTexOp>(2), static_cast<EGxTexOp>(1), static_cast<EGxTexOp>(5), static_cast<EGxTexOp>(1), static_cast<EGxTexOp>(2) };
 
-// STATIC: 0x00D41258
-static uint8_t* s_sequenceData;
+static thread_local M2SequenceRelocation* s_sequenceRelocation;
+static thread_local M2SequenceLoadState* s_modelLoadState;
 
-// STATIC: 0x00D4125C
-static uint32_t s_sequenceSize;
+// MODIFIED: Animation tracks may share the same on-disk array descriptors. Relocating
+// one descriptor twice interprets its self-relative offset as a file offset on x64.
+// Keep the visited descriptors local to one load, including all aliases of an .anim file.
+static thread_local std::unordered_set<const void*>* s_relocatedArrays;
+
+class M2ArrayRelocationScope {
+    private:
+    std::unordered_set<const void*> m_arrays;
+    std::unordered_set<const void*>* m_previous;
+
+    public:
+    M2ArrayRelocationScope() : m_previous(s_relocatedArrays) {
+        if (!s_relocatedArrays) {
+            s_relocatedArrays = &this->m_arrays;
+        }
+    }
+
+    ~M2ArrayRelocationScope() {
+        s_relocatedArrays = this->m_previous;
+    }
+};
+
+template <class T>
+static int32_t M2RelocateArray(uint8_t* base, uint32_t size, M2Array<T>& array) {
+    if (s_relocatedArrays && s_relocatedArrays->find(&array) != s_relocatedArrays->end()) {
+        if (!array.m_count) {
+            return 1;
+        }
+
+        // A descriptor can be shared by tracks with different element types.
+        // Validate the already relocated target with this caller's element size too.
+        uintptr_t start = reinterpret_cast<uintptr_t>(base);
+        uintptr_t target = reinterpret_cast<uintptr_t>(array.Data());
+        return target >= start && target - start <= size
+            && array.m_count <= (size - (target - start)) / sizeof(T);
+    }
+
+    if (array.m_offset > size || array.m_count > (size - array.m_offset) / sizeof(T)) {
+        return 0;
+    }
+
+    array.Relocate(base);
+
+    if (s_relocatedArrays) {
+        s_relocatedArrays->insert(&array);
+    }
+
+    return 1;
+}
 
 // VERIFY: eb5cb8e9 auto
 // OFFSET: 0x00835950
@@ -141,27 +190,15 @@ static void MakeSkinFileName(const char* fileName, uint32_t profile, char* resul
 // OFFSET: [0x00835AE0, 0x00835B30, 0x00835B80, 0x00835BD0, 0x00835C20, 0x00835DF0, 0x00835E40]
 template <class T>
 int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Array<T>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(T) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
-    }
-
-    return 1;
+    return s_sequenceIndex != 0xFFFFFFFF || M2RelocateArray(base, size, array);
 }
 
 // VERIFY: 22da6990 manual
 // OFFSET: [0x00836AD0, 0x00836C00, 0x00836F80, 0x00837010, 0x008370A0, 0x00837130, 0x008371C0]
 template <class T>
 int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Array<T> >& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Array<T>) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -173,77 +210,84 @@ int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Array
     return 1;
 }
 
-// INLINED
-int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2TrackBase& track) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (track.m_loopIndex == 0xFFFF) {
-            track.m_sequenceTimes.Relocate(base);
+template <class T>
+static int32_t M2InitTrackArray(uint8_t* base, uint32_t size, const M2Data& data, uint16_t loopIndex, M2Array<M2Array<T> >& array) {
+    if (s_sequenceIndex != 0xFFFFFFFF) {
+        // Global-loop tracks stay in the model; only per-sequence data lives in .anim files.
+        if (loopIndex != 0xFFFF || s_sequenceIndex >= array.m_count) {
+            return 1;
+        }
 
-            for (uint32_t i = 0; i < track.m_sequenceTimes.m_count; i++) {
-                if (data.m_sequences[i].m_flags & 0x20) {
-                    track.m_sequenceTimes[i].Relocate(base);
-                }
+        M2Array<T>& values = array[s_sequenceIndex];
+        return s_sequenceRelocation && s_sequenceRelocation->Queue(&values,
+            values.m_count, values.m_offset, sizeof(T));
+    }
+
+    if (!M2RelocateArray(base, size, array)) {
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < array.m_count; i++) {
+        if (loopIndex == 0xFFFF) {
+            if (i >= data.m_sequences.m_count) {
+                return 0;
             }
-        } else if (!M2Init(base, size, data, track.m_sequenceTimes)) {
+
+            if (!(data.m_sequences[i].m_flags & 0x20)) {
+                continue;
+            }
+        }
+
+        if (!M2RelocateArray(base, size, array[i])) {
             return 0;
         }
-    } else if (s_sequenceIndex < track.m_sequenceTimes.m_count) {
-        track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
+
+        if (s_modelLoadState && !s_modelLoadState->RememberModelArray(base, &array[i],
+            array[i].m_count, sizeof(T), array[i].Data())) {
+            return 0;
+        }
     }
 
     return 1;
 }
 
 // INLINED
+int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2TrackBase& track) {
+    return M2InitTrackArray(base, size, data, track.m_loopIndex, track.m_sequenceTimes);
+}
+
+// INLINED
 template <class T>
 int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Track<T>& track) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (track.m_loopIndex == 0xFFFF) {
-            track.m_sequenceTimes.Relocate(base);
-
-            for (uint32_t i = 0; i < track.m_sequenceTimes.m_count; i++) {
-                if (data.m_sequences[i].m_flags & 0x20) {
-                    track.m_sequenceTimes[i].Relocate(base);
-                }
-            }
-        } else if (!M2Init(base, size, data, track.m_sequenceTimes)) {
+    if (s_sequenceIndex != 0xFFFFFFFF && track.m_loopIndex == 0xFFFF) {
+        // Animation evaluation must select the same sequence in both arrays.
+        // A wholly empty channel is legal; a populated time/key pair must match.
+        const uint32_t timeIndex = s_sequenceIndex < track.m_sequenceTimes.m_count ? s_sequenceIndex : 0;
+        const uint32_t keyIndex = s_sequenceIndex < track.m_sequenceKeys.m_count ? s_sequenceIndex : 0;
+        if (timeIndex != keyIndex) {
             return 0;
         }
-
-        if (track.m_loopIndex == 0xFFFF) {
-            track.m_sequenceKeys.Relocate(base);
-
-            for (uint32_t i = 0; i < track.m_sequenceTimes.m_count; i++) {
-                if (data.m_sequences[i].m_flags & 0x20) {
-                    track.m_sequenceKeys[i].Relocate(base);
-                }
-            }
-        } else if (!M2Init(base, size, data, track.m_sequenceKeys)) {
+        const uint32_t timeCount = track.m_sequenceTimes.m_count ? track.m_sequenceTimes[timeIndex].m_count : 0;
+        const uint32_t keyCount = track.m_sequenceKeys.m_count ? track.m_sequenceKeys[keyIndex].m_count : 0;
+        if (timeCount != keyCount && !(timeCount <= 1 && keyCount == 1)) {
             return 0;
-        }
-    } else {
-        if (s_sequenceIndex < track.m_sequenceTimes.m_count) {
-            track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
-        }
-
-        if (s_sequenceIndex < track.m_sequenceKeys.m_count) {
-            track.m_sequenceKeys[s_sequenceIndex].Relocate(s_sequenceData);
         }
     }
 
-    return 1;
+    return M2InitTrackArray(base, size, data, track.m_loopIndex, track.m_sequenceTimes)
+        && M2InitTrackArray(base, size, data, track.m_loopIndex, track.m_sequenceKeys);
 }
 
 // VERIFY: 89b5df34 auto
 // OFFSET: 0x00835C70
 template <>
 int32_t M2Init<M2Sequence>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Sequence>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Sequence) * array.m_count > size) {
-            return 0;
-        }
+    if (s_sequenceIndex != 0xFFFFFFFF) {
+        return 1;
+    }
 
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -702,12 +746,8 @@ void CM2Shared::SubstituteSimpleShaders() {
 // OFFSET: 0x00836B60
 template <>
 int32_t M2Init<M2Texture>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Texture>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Texture) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -799,12 +839,8 @@ uint32_t CM2Shared::AllocInstances(uint32_t count) {
 // OFFSET: 0x00836E40
 template <>
 int32_t M2Init<M2Event>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Event>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Event) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1289,12 +1325,8 @@ int32_t CM2Shared::InitializeSkinProfile() {
 // OFFSET: 0x00837EE0
 template <>
 int32_t M2Init<M2Color>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Color>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Color) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1312,12 +1344,8 @@ int32_t M2Init<M2Color>(uint8_t* base, uint32_t size, const M2Data& data, M2Arra
 // OFFSET: 0x008382A0
 template <>
 int32_t M2Init<M2TextureWeight>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2TextureWeight>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2TextureWeight) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1340,9 +1368,13 @@ int32_t CM2Shared::FinishLoadingSkinProfile(uint32_t size) {
     M2SkinProfile* skinData = this->m_skinData;
     uint8_t* base = reinterpret_cast<uint8_t*>(skinData);
 
-    if (!M2Init(base, size, *data, skinData->m_vertices) || !M2Init(base, size, *data, skinData->m_indices) || !M2Init(base, size, *data, skinData->m_bones) || !M2Init(base, size, *data, skinData->m_skinSections) || !M2Init(base, size, *data, skinData->m_batches)) {
-        DebugLog("Corrupt skin profile data: %s", this->m_fileName);
-        return 0;
+    {
+        M2ArrayRelocationScope relocationScope;
+
+        if (!M2Init(base, size, *data, skinData->m_vertices) || !M2Init(base, size, *data, skinData->m_indices) || !M2Init(base, size, *data, skinData->m_bones) || !M2Init(base, size, *data, skinData->m_skinSections) || !M2Init(base, size, *data, skinData->m_batches)) {
+            DebugLog("Corrupt skin profile data: %s", this->m_fileName);
+            return 0;
+        }
     }
 
     if (!this->InitializeSkinProfile()) {
@@ -1365,12 +1397,8 @@ int32_t CM2Shared::FinishLoadingSkinProfile(uint32_t size) {
 // OFFSET: 0x008385A0
 template <>
 int32_t M2Init<M2CompBone>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2CompBone>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2CompBone) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1388,12 +1416,8 @@ int32_t M2Init<M2CompBone>(uint8_t* base, uint32_t size, const M2Data& data, M2A
 // OFFSET: 0x00838B10
 template <>
 int32_t M2Init<M2TextureTransform>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2TextureTransform>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2TextureTransform) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1411,12 +1435,8 @@ int32_t M2Init<M2TextureTransform>(uint8_t* base, uint32_t size, const M2Data& d
 // OFFSET: 0x00839080
 template <>
 int32_t M2Init<M2Attachment>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Attachment>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Attachment) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1432,12 +1452,8 @@ int32_t M2Init<M2Attachment>(uint8_t* base, uint32_t size, const M2Data& data, M
 // OFFSET: 0x00839270
 template <>
 int32_t M2Init<M2Light>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Light>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Light) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1455,12 +1471,8 @@ int32_t M2Init<M2Light>(uint8_t* base, uint32_t size, const M2Data& data, M2Arra
 // OFFSET: 0x00839EF0
 template <>
 int32_t M2Init<M2Camera>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Camera>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Camera) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1478,12 +1490,8 @@ int32_t M2Init<M2Camera>(uint8_t* base, uint32_t size, const M2Data& data, M2Arr
 // OFFSET: 0x0083A460
 template <>
 int32_t M2Init<M2Ribbon>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Ribbon>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Ribbon) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1506,12 +1514,8 @@ int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Particle& par
 // OFFSET: 0x0083AF90
 template <>
 int32_t M2Init<M2Particle>(uint8_t* base, uint32_t size, const M2Data& data, M2Array<M2Particle>& array) {
-    if (s_sequenceIndex == 0xFFFFFFFF) {
-        if (array.m_offset > size || array.m_offset + sizeof(M2Particle) * array.m_count > size) {
-            return 0;
-        }
-
-        array.Relocate(base);
+    if (s_sequenceIndex == 0xFFFFFFFF && !M2RelocateArray(base, size, array)) {
+        return 0;
     }
 
     for (uint32_t i = 0; i < array.m_count; i++) {
@@ -1556,6 +1560,7 @@ CM2Shared::CM2Shared(CM2Cache* cache) {
     this->m_maxInstances = 0;
     this->m_billboardBoneCount = 0;
     this->m_lastUsedTime = 0;
+    this->m_sequenceLoadState = nullptr;
     this->m_fileName[0] = '\0';
 }
 
@@ -1573,28 +1578,28 @@ int32_t M2Init(uint8_t* base, uint32_t size, M2Data& data) {
         return 0;
     }
 
+    M2ArrayRelocationScope relocationScope;
+
     return M2Init(base, size, data, data.m_name) && M2Init(base, size, data, data.m_loops) && M2Init(base, size, data, data.m_sequences) && M2Init(base, size, data, data.m_sequenceIdxHashById) && M2Init(base, size, data, data.m_bones) && M2Init(base, size, data, data.m_boneIndicesById) && M2Init(base, size, data, data.m_vertices) && M2Init(base, size, data, data.m_colors) && M2Init(base, size, data, data.m_textures) && M2Init(base, size, data, data.m_textureWeights) && M2Init(base, size, data, data.m_textureTransforms) && M2Init(base, size, data, data.m_textureIndicesById) && M2Init(base, size, data, data.m_materials) && M2Init(base, size, data, data.m_boneCombos) && M2Init(base, size, data, data.m_textureCombos) && M2Init(base, size, data, data.m_textureCoordCombos) && M2Init(base, size, data, data.m_textureWeightCombos) && M2Init(base, size, data, data.m_textureTransformCombos) && M2Init(base, size, data, data.m_collisionIndices) && M2Init(base, size, data, data.m_collisionPositions) && M2Init(base, size, data, data.m_collisionFaceNormals) && M2Init(base, size, data, data.m_attachments) && M2Init(base, size, data, data.m_attachmentIndicesById) && M2Init(base, size, data, data.m_events) && M2Init(base, size, data, data.m_lights) && M2Init(base, size, data, data.m_cameras) && M2Init(base, size, data, data.m_cameraIndicesById) && M2Init(base, size, data, data.m_ribbons) && M2Init(base, size, data, data.m_particles) && (!(data.m_flags & 8) || M2Init(base, size, data, data.m_textureCombinerCombos));
 }
 
 // VERIFY: 8000b812 manual
 // OFFSET: 0x0083C6E0
 int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, uint8_t* buffer, uint32_t size) {
-    s_sequenceIndex = sequenceIndex;
-    s_sequenceData = buffer;
+    if (!this->m_data || !this->m_sequenceLoadState || !s_sequenceRelocation
+        || sequenceIndex >= this->m_data->m_sequences.m_count || !buffer) {
+        return 0;
+    }
 
+    s_sequenceIndex = sequenceIndex;
     int32_t result = M2Init(reinterpret_cast<uint8_t*>(this->m_data), this->m_fileSize, *this->m_data);
-    M2Sequence* sequence = &this->m_data->m_sequences[sequenceIndex];
 
     s_sequenceIndex = 0xFFFFFFFF;
-    s_sequenceData = nullptr;
-    s_sequenceSize = 0;
 
     if (!result) {
         DebugLog("Corrupt model sequence data: %s (%d)", this->m_fileName, sequenceIndex);
         return 0;
     }
-
-    sequence->m_flags = (sequence->m_flags & ~0x30u) | 0x20;
 
     return 1;
 }
@@ -1602,19 +1607,56 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, uint
 // VERIFY: b8d661f9 manual
 // OFFSET: 0x0083CA90
 int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, CAsyncObject* object) {
-    M2Sequence* sequence = &this->m_data->m_sequences[sequenceIndex];
-
-    if (!this->FinishLoadingLowPrioritySequence(sequenceIndex, static_cast<uint8_t*>(object->m_buffer), object->m_size)) {
+    if (!this->m_data || !this->m_sequenceLoadState || !object || !object->m_buffer) {
         return 0;
     }
 
-    const uint32_t sequenceCount = this->m_data->m_sequences.m_count;
-    uint32_t steps = 0;
+    std::vector<uint16_t> aliases;
+    uint16_t source;
+    if (!M2CollectSequenceAliases(*this->m_data, sequenceIndex, aliases, source)) {
+        DebugLog("Model2: Invalid animation aliases: %s (%u)", this->m_fileName, sequenceIndex);
+        return 0;
+    }
 
-    for (uint16_t* alias = &sequence->m_aliasNext; *alias != sequenceIndex && *alias < sequenceCount && steps < sequenceCount; alias = &this->m_data->m_sequences[*alias].m_aliasNext, steps++) {
-        if (!this->FinishLoadingLowPrioritySequence(*alias, static_cast<uint8_t*>(object->m_buffer), object->m_size)) {
+    uint8_t* buffer = static_cast<uint8_t*>(object->m_buffer);
+    uint32_t size = object->m_size;
+    if (size >= 4 && !memcmp(buffer, "AFM2", 4)) {
+        uint32_t payloadSize = 0;
+        if (size < 8) {
             return 0;
         }
+        memcpy(&payloadSize, buffer + 4, sizeof(payloadSize));
+        if (payloadSize > size - 8) {
+            DebugLog("Model2: Invalid animation container: %s (%u)", this->m_fileName, sequenceIndex);
+            return 0;
+        }
+        buffer += 8;
+        size = payloadSize;
+    }
+
+    M2SequenceRelocation relocation(*this->m_sequenceLoadState, this->m_data, buffer, size);
+    s_sequenceRelocation = &relocation;
+    bool valid = true;
+    for (uint16_t alias : aliases) {
+        if (this->m_sequenceLoadState->HasFailed(alias)
+            || !this->FinishLoadingLowPrioritySequence(alias, buffer, size)) {
+            valid = false;
+            break;
+        }
+    }
+    s_sequenceRelocation = nullptr;
+
+    if (!valid || !relocation.Commit()) {
+        return 0;
+    }
+    for (uint16_t alias : aliases) {
+        M2Sequence& sequence = this->m_data->m_sequences[alias];
+        sequence.m_flags = (sequence.m_flags & ~0x30u) | 0x20;
+    }
+    if (relocation.ModelFallbacks()) {
+        DebugLog("Model2: Mixed animation data: %s (sequence %u, animation %u-%u, %u model arrays)",
+            this->m_fileName, sequenceIndex, this->m_data->m_sequences[source].m_id,
+            this->m_data->m_sequences[source].m_variationIndex, relocation.ModelFallbacks());
     }
 
     return 1;
@@ -1779,7 +1821,16 @@ int32_t CM2Shared::FinishLoading() {
         return 1;
     }
 
-    if (!M2Init(reinterpret_cast<uint8_t*>(this->m_data), this->m_fileSize, *this->m_data)) {
+    if (!this->m_sequenceLoadState) {
+        this->m_sequenceLoadState = new (std::nothrow) M2SequenceLoadState(this->m_fileSize);
+    }
+    if (!this->m_sequenceLoadState) {
+        return 0;
+    }
+    s_modelLoadState = this->m_sequenceLoadState;
+    int32_t valid = M2Init(reinterpret_cast<uint8_t*>(this->m_data), this->m_fileSize, *this->m_data);
+    s_modelLoadState = nullptr;
+    if (!valid) {
         DebugLog("Corrupt model data: %s", this->m_fileName);
         return 0;
     }
@@ -1800,6 +1851,9 @@ int32_t CM2Shared::FinishLoading() {
     }
 
     this->m_lowPrioritySequenceBuffers = static_cast<uint8_t**>(SMemAlloc(sizeof(uint8_t*) * count, __FILE__, __LINE__, 8));
+    if (count && !this->m_lowPrioritySequenceBuffers) {
+        return 0;
+    }
     this->m_lowPrioritySequenceCapacity = count;
     this->m_flags |= 1;
     this->m_lowPrioritySequenceCount = 0;
@@ -1978,6 +2032,7 @@ CM2Shared::~CM2Shared() {
     if (!pending) {
         SIMD::FreeA16(this->m_data);
     }
+    delete this->m_sequenceLoadState;
 }
 
 // VERIFY: aeff737a manual
@@ -1987,11 +2042,14 @@ void CM2Shared::LowPrioritySequenceLoadedCallback(void* param) {
     CM2Shared* shared = load->m_shared;
 
     shared->m_flags |= 0x10;
-    shared->FinishLoadingLowPrioritySequence(load->m_sequenceIndex, load->m_asyncObject);
+    const bool loaded = shared->FinishLoadingLowPrioritySequence(load->m_sequenceIndex, load->m_asyncObject) != 0;
+    if (!loaded) {
+        shared->DiscardLowPrioritySequence(load);
+    }
 
     CM2SequencePlayBack* playback = load->m_playbacks.Head();
 
-    while (!load->m_playbacks.IsEnd(playback)) {
+    while (loaded && !load->m_playbacks.IsEnd(playback)) {
         CM2SequencePlayBack* next = load->m_playbacks.RawNext(playback);
 
         if (playback->m_flags & 8) {
@@ -2037,18 +2095,61 @@ void CM2Shared::LowPrioritySequenceLoadedCallback(void* param) {
 // OFFSET: 0x0083D9F0
 void CM2Shared::LowPrioritySequenceFailedCallback(void* param) {
     CM2SequenceLoad* load = static_cast<CM2SequenceLoad*>(param);
+    load->m_shared->DiscardLowPrioritySequence(load);
     load->~CM2SequenceLoad();
     SMemFree(load, typeid(CM2SequenceLoad).raw_name(), SLOG_OBJECT, 0);
+}
+
+void CM2Shared::DiscardLowPrioritySequence(CM2SequenceLoad* load) {
+    std::vector<uint16_t> aliases;
+    uint16_t source;
+    if (this->m_data && this->m_sequenceLoadState
+        && M2CollectSequenceAliases(*this->m_data, load->m_sequenceIndex, aliases, source)) {
+        this->m_sequenceLoadState->Reject(aliases);
+        for (uint16_t alias : aliases) {
+            this->m_data->m_sequences[alias].m_flags &= ~0x10u;
+        }
+    }
+    if (load->m_sequenceBufferIndex < this->m_lowPrioritySequenceCount) {
+        uint8_t*& buffer = this->m_lowPrioritySequenceBuffers[load->m_sequenceBufferIndex];
+#if defined(WOWDECOMP_ARCH_64)
+        OsFreeNear(buffer);
+#else
+        SIMD::FreeA16(buffer);
+#endif
+        buffer = nullptr;
+        if (load->m_asyncObject) {
+            load->m_asyncObject->m_buffer = nullptr;
+        }
+    }
+    DebugLog("Model2: Rejected animation; keeping previous sequence: %s (%u)",
+        this->m_fileName, load->m_sequenceIndex);
 }
 
 // VERIFY: 0ec0803c manual
 // OFFSET: 0x0083DA10
 CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
-    if (!this->LowPrioritySequenceChainValid(sequenceIndex)) {
+    if (!this->m_data || !this->m_sequenceLoadState) {
         return nullptr;
     }
-
-    M2Sequence* sequence = &this->m_data->m_sequences[sequenceIndex];
+    std::vector<uint16_t> aliases;
+    uint16_t sourceIndex;
+    if (!M2CollectSequenceAliases(*this->m_data, sequenceIndex, aliases, sourceIndex)) {
+        DebugLog("Model2: Invalid animation aliases: %s (%u)", this->m_fileName, sequenceIndex);
+        return nullptr;
+    }
+    for (uint16_t alias : aliases) {
+        if (this->m_sequenceLoadState->HasFailed(alias) || (this->m_data->m_sequences[alias].m_flags & 0x30)) {
+            return nullptr;
+        }
+    }
+    uint32_t bufferIndex = 0;
+    while (bufferIndex < this->m_lowPrioritySequenceCount && this->m_lowPrioritySequenceBuffers[bufferIndex]) {
+        ++bufferIndex;
+    }
+    if (bufferIndex >= this->m_lowPrioritySequenceCapacity || bufferIndex > 0xFFFFu) {
+        return nullptr;
+    }
     CM2SequenceLoad* load = this->m_sequenceLoads.NewNode(2, 0, 0);
 
     if (!load) {
@@ -2058,12 +2159,7 @@ CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
     load->m_sequenceIndex = sequenceIndex;
     load->m_shared = this;
 
-    M2Sequence* source = sequence;
-    const uint32_t sequenceCount = this->m_data->m_sequences.m_count;
-
-    for (uint32_t steps = 0; (source->m_flags & 0x40) && source->m_aliasNext < sequenceCount && steps < sequenceCount; steps++) {
-        source = &this->m_data->m_sequences[source->m_aliasNext];
-    }
+    M2Sequence* source = &this->m_data->m_sequences[sourceIndex];
 
     char fileName[260];
     MakeAnimFileName(this->m_fileName, source->m_id, source->m_variationIndex, fileName);
@@ -2102,14 +2198,14 @@ CM2SequenceLoad* CM2Shared::LoadLowPrioritySequence(uint16_t sequenceIndex) {
         return nullptr;
     }
 
-    load->m_sequenceBufferIndex = static_cast<uint16_t>(this->m_lowPrioritySequenceCount);
-    this->m_lowPrioritySequenceBuffers[this->m_lowPrioritySequenceCount++] = buffer;
+    load->m_sequenceBufferIndex = static_cast<uint16_t>(bufferIndex);
+    this->m_lowPrioritySequenceBuffers[bufferIndex] = buffer;
+    if (bufferIndex == this->m_lowPrioritySequenceCount) {
+        ++this->m_lowPrioritySequenceCount;
+    }
 
-    sequence->m_flags |= 0x10;
-
-    uint32_t steps = 0;
-    for (uint16_t i = sequence->m_aliasNext; i != sequenceIndex && i < sequenceCount && steps < sequenceCount; i = this->m_data->m_sequences[i].m_aliasNext, steps++) {
-        this->m_data->m_sequences[i].m_flags |= 0x10;
+    for (uint16_t alias : aliases) {
+        this->m_data->m_sequences[alias].m_flags |= 0x10;
     }
 
     load->m_asyncObject->m_file = file;

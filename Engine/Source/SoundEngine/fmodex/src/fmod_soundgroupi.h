@@ -60,6 +60,7 @@ namespace FMOD
         FMOD_RESULT getNumSounds         (int *numsounds);
         FMOD_RESULT getSound             (int index, Sound **sound);
         FMOD_RESULT getNumPlaying        (int *numplaying);
+        FMOD_RESULT getNumPlayingLocked  (int *numplaying);
 
         // Userdata set/get.
         FMOD_RESULT setUserData          (void *userdata);

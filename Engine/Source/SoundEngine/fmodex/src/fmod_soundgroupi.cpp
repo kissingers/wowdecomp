@@ -1,4 +1,5 @@
 #include "fmod_settings.h"
+#include "fmod_localcriticalsection.h"
 
 #include "fmod_soundgroupi.h"
 #include "fmod_systemi.h"
@@ -94,18 +95,6 @@ FMOD_RESULT SoundGroupI::release()
         return FMOD_ERR_INVALID_HANDLE;
     }
 
-    /*
-        First move all sounds back to the main group
-    */
-    if (mSystem->mSoundGroup)
-    {
-        while (mSoundHead.getNext() != &mSoundHead)
-        {
-            SoundI *sound = (SoundI *)mSoundHead.getNext()->getData();
-            sound->setSoundGroup(mSystem->mSoundGroup);
-        }
-    }
-
     return releaseInternal();
 }
 
@@ -128,13 +117,40 @@ FMOD_RESULT SoundGroupI::release()
 // VERIFY: 2ee25a3c auto
 // OFFSET: 0x008E46D0
 FMOD_RESULT SoundGroupI::releaseInternal()
-{  
+{
+    {
+        // During final shutdown the worker and its critical section are
+        // already gone. Detach the master group's remaining members too.
+        LocalCriticalSection guard(SystemI::gSoundListCrit, SystemI::gSoundListCrit != 0);
+        SoundGroupI *master = mSystem->mSoundGroup;
+        while (mSoundHead.getNext() != &mSoundHead)
+        {
+            LinkedListNode *node = mSoundHead.getNext();
+            SoundI *sound = node ? (SoundI *)node->getData() : 0;
+            if (!sound || node->getPrev() != &mSoundHead || !node->getNext() ||
+                &sound->mSoundGroupNode != node || sound->mSoundGroup != this)
+            {
+                return FMOD_ERR_INVALID_HANDLE;
+            }
+            if (master && master != this)
+            {
+                FMOD_RESULT result = sound->setSoundGroupLocked(master);
+                if (result != FMOD_OK) return result;
+            }
+            else
+            {
+                node->removeNode();
+                sound->mSoundGroup = 0;
+            }
+        }
+        removeNode();
+        if (master == this) mSystem->mSoundGroup = 0;
+    }
+
     if (mName)
     {
         FMOD_Memory_Free(mName);
     }
-
-    removeNode();
 
     FMOD_Memory_Free(this);
 
@@ -518,6 +534,7 @@ FMOD_RESULT SoundGroupI::getNumSounds(int *numsounds)
         return FMOD_ERR_INVALID_PARAM;
     }
 
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
     *numsounds = mSoundHead.count();
 
     return FMOD_OK;
@@ -551,6 +568,7 @@ FMOD_RESULT SoundGroupI::getSound(int index, Sound **sound)
 
     *sound = 0;
 
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
     current = mSoundHead.getNext();
 
     while (current != &mSoundHead)
@@ -590,26 +608,41 @@ FMOD_RESULT SoundGroupI::getSound(int index, Sound **sound)
 // OFFSET: 0x008E47A0
 FMOD_RESULT SoundGroupI::getNumPlaying(int *numplaying)
 {
-    LinkedListNode *current;
-
     if (!numplaying)
     {
         return FMOD_ERR_INVALID_PARAM;
     }
 
-    current = mSoundHead.getNext();
-    
+    LocalCriticalSection guard(SystemI::gSoundListCrit, true);
+    return getNumPlayingLocked(numplaying);
+}
+
+FMOD_RESULT SoundGroupI::getNumPlayingLocked(int *numplaying)
+{
+    LinkedListNode *previous = &mSoundHead;
+    LinkedListNode *current = mSoundHead.getNext();
+    int count = 0;
     *numplaying = 0;
 
     while (current != &mSoundHead)
     {
+        if (!current || current->getPrev() != previous)
+        {
+            return FMOD_ERR_INVALID_HANDLE;
+        }
         SoundI *soundi = (SoundI *)current->getData();
+        if (!soundi || &soundi->mSoundGroupNode != current || soundi->mSoundGroup != this)
+        {
+            return FMOD_ERR_INVALID_HANDLE;
+        }
 
-        *numplaying += soundi->mNumAudible;
+        count += soundi->mNumAudible;
 
+        previous = current;
         current = current->getNext();
     }
 
+    *numplaying = count;
     return FMOD_OK;
 }
 

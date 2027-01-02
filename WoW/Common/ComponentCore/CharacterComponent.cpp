@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <emmintrin.h>
 #include <new>
@@ -458,29 +459,40 @@ void CCharacterComponent::ApplyMonsterGeosets(CM2Model* model, const CreatureDis
 // VERIFY: 6f039c48 manual
 // OFFSET: 0x004E7800
 int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec, const ItemDisplayInfoRec* displayRec, char* buffer, uint32_t size) {
-    char path[260];
-    strcpy(path, "Item\\ObjectComponents\\Head\\");
-    strcat(path, displayRec->m_modelName[0]);
+    const auto sex = static_cast<uint32_t>(this->m_data.m_preferences.m_sexID);
+    if (sex >= 2 || !raceRec || !displayRec || !buffer || !size) return 0;
+    const char* name = displayRec->m_modelName[0];
+    if (!name || !*name) return 0;
+    const char* ext = strrchr(name, '.');
+    const size_t stem = ext ? size_t(ext - name) : strlen(name);
+    if (!stem || stem >= size) return 0;
 
-    char* ext = &path[strlen(path)];
+    // Query the same .m2 name the model cache opens, including virtual assets.
+    // Some exporters put another underscore between the race and sex.
+    auto exists = [&](const char* prefix, const char* separator, const char* suffix) {
+        const int n = std::snprintf(buffer, size, "Item\\ObjectComponents\\Head\\%.*s%s%s%s%s.m2",
+            int(stem), name, *prefix ? "_" : "", prefix, separator, suffix);
+        return n > 0 && static_cast<uint32_t>(n) < size && SFile::FileExists(buffer);
+    };
+    auto forRace = [&](const char* prefix) {
+        return prefix && *prefix && (exists(prefix, "", s_fileDecorations[sex]) ||
+                                     exists(prefix, "_", s_fileDecorations[sex]));
+    };
+    if (forRace(raceRec->m_clientPrefix)) return 1;
 
-    for (; ext > path; ext--) {
-        if (*ext == '.') {
-            break;
+    // Alternate DBC entries can share the same character model family but
+    // use different helmet prefixes. Never borrow another race or sex.
+    if (raceRec->m_clientFileString && *raceRec->m_clientFileString) {
+        for (int32_t i = 0; i < g_chrRacesDB.m_numRecords; ++i) {
+            const auto* other = g_chrRacesDB.GetRecordByIndex(i);
+            if (!other || other->m_id == raceRec->m_id || !other->m_clientFileString ||
+                SStrCmpI(other->m_clientFileString, raceRec->m_clientFileString, 0x7FFFFFFF) ||
+                !other->m_clientPrefix || (raceRec->m_clientPrefix &&
+                !SStrCmpI(other->m_clientPrefix, raceRec->m_clientPrefix, 0x7FFFFFFF))) continue;
+            if (forRace(other->m_clientPrefix)) return 1;
         }
     }
-
-    if (ext == path) {
-        ext = &path[strlen(path)];
-    }
-
-    *ext = '_';
-    strcpy(ext + 1, raceRec->m_clientPrefix);
-    strcat(path, s_fileDecorations[this->m_data.m_preferences.m_sexID]);
-    strcat(path, ".mdx");
-    strcpy(buffer, path);
-
-    return 1;
+    return exists("", "", "");
 }
 
 // VERIFY: b4f875e0 manual
@@ -1998,8 +2010,7 @@ void CCharacterComponent::ComponentUtilAddItemVisual(CM2Model* model, int32_t it
         ItemVisualEffectsRec* effectRec = g_itemVisualEffectsDB.GetRecord(visualRec->m_slot[i]);
 
         if (effectRec && *effectRec->m_model) {
-            strcpy(s_pathEnd, effectRec->m_model);
-            CM2Model* effectModel = model->m_scene->CreateModel(s_path, 0);
+            CM2Model* effectModel = model->m_scene->CreateModel(effectRec->m_model, 0, CM2Scene::MissingModel::Skip);
 
             if (effectModel) {
                 effectModel->AttachToParent(model, i, nullptr, 0);
@@ -2034,22 +2045,22 @@ static void ReplaceParticleColor(int32_t particleColorID, CM2Model* model) {
 
 // VERIFY: a5287802 manual
 // OFFSET: 0x004EAA70
-void CCharacterComponent::AddLink(CM2Model* parent, GEOCOMPONENTLINKS link, const char* modelPath, const char* texturePath, int32_t itemVisual, const ItemDisplayInfoRec* displayRec) {
+bool CCharacterComponent::AddLink(CM2Model* parent, GEOCOMPONENTLINKS link, const char* modelPath, const char* texturePath, int32_t itemVisual, const ItemDisplayInfoRec* displayRec) {
     if (!parent) {
-        return;
+        return false;
     }
 
-    CM2Model* model = parent->m_scene->CreateModel(modelPath, 0);
+    CM2Model* model = parent->m_scene->CreateModel(modelPath, 0, CM2Scene::MissingModel::Skip);
 
     if (!model) {
-        return;
+        return false;
     }
 
     CTexture* texture = CreateTexture(texturePath, &s_status);
 
     if (!texture) {
         model->Release();
-        return;
+        return false;
     }
 
     model->ReplaceTexture(M2TEX_OBJECT_SKIN, texture);
@@ -2061,6 +2072,10 @@ void CCharacterComponent::AddLink(CM2Model* parent, GEOCOMPONENTLINKS link, cons
 
     parent->DetachAllChildrenById(link);
     model->AttachToParent(parent, link, nullptr, 0);
+    if (model->m_attachParent != parent) {
+        model->Release();
+        return false;
+    }
 
     if (link == ATTACH_HANDRIGHT) {
         CCharacterComponent::ComponentCloseFingers(parent, COMP_HAND_RIGHT);
@@ -2070,6 +2085,7 @@ void CCharacterComponent::AddLink(CM2Model* parent, GEOCOMPONENTLINKS link, cons
 
     ReplaceParticleColor(displayRec->m_particleColorID, model);
     model->Release();
+    return true;
 }
 
 // VERIFY: 41de2a53 manual
@@ -3692,6 +3708,19 @@ inline ITEM_SLOT CCharacterComponent::GetItemSlotForInvSlot(INVENTORY_SLOTS invS
     }
 }
 
+void CCharacterComponent::RestoreHeadGeosets() {
+    auto& data = this->m_data;
+    data.m_geosets[CHARGEOSET_HAIR] = GetConditionalGeoset(&data.m_preferences);
+    data.m_geosets[CHARGEOSET_EAR] = 702;
+    if (const auto* style = GetConditionalFacialHairStyle(&data.m_preferences)) {
+        data.m_geosets[CHARGEOSET_BEARD] = style->m_geoset[0] + 100;
+        data.m_geosets[CHARGEOSET_MOUSTACHE] = style->m_geoset[1] + 300;
+        data.m_geosets[CHARGEOSET_SIDEBURN] = style->m_geoset[2] + 200;
+        data.m_geosets[CHARGEOSET_FACIALJEWELRY] = style->m_geoset[3] + 1600;
+        data.m_geosets[CHARGEOSET_EYEEFFECTS] = style->m_geoset[4] + 1700;
+    }
+}
+
 // VERIFY: d14b01cc manual
 // OFFSET: 0x004EE460
 void CCharacterComponent::RemoveItem(ITEM_SLOT itemSlot) {
@@ -3703,18 +3732,8 @@ void CCharacterComponent::RemoveItem(ITEM_SLOT itemSlot) {
 
     switch (itemSlot) {
         case ITEMSLOT_HEAD: {
-            this->m_data.m_geosets[CHARGEOSET_HAIR] = GetConditionalGeoset(&this->m_data.m_preferences);
+            this->RestoreHeadGeosets();
             CCharacterComponent::RemoveLinkpt(this->m_data.m_model, ATTACH_HELM);
-            CharacterFacialHairStylesRec* styleRec = GetConditionalFacialHairStyle(&this->m_data.m_preferences);
-
-            if (styleRec) {
-                this->m_data.m_geosets[CHARGEOSET_BEARD] = styleRec->m_geoset[0] + 100;
-                this->m_data.m_geosets[CHARGEOSET_MOUSTACHE] = styleRec->m_geoset[1] + 300;
-                this->m_data.m_geosets[CHARGEOSET_SIDEBURN] = styleRec->m_geoset[2] + 200;
-                this->m_data.m_geosets[CHARGEOSET_EAR] = 702;
-                this->m_data.m_geosets[CHARGEOSET_FACIALJEWELRY] = styleRec->m_geoset[3] + 1600;
-                this->m_data.m_geosets[CHARGEOSET_EYEEFFECTS] = styleRec->m_geoset[4] + 1700;
-            }
 
             this->m_itemDisplayID[itemSlot] = 0;
             return;
@@ -3833,8 +3852,6 @@ bool CCharacterComponent::IsHelmModelCorrect() {
         return false;
     }
 
-    strcpy(OsPathFindExtensionWithoutDot(s_path), "m2");
-
     return SStrCmpI(attached->m_shared->m_fileName, s_path, 0x7FFFFFFF) == 0;
 }
 
@@ -3848,12 +3865,11 @@ void CCharacterComponent::AddHelm(int32_t itemVisual) {
         return;
     }
 
-    strcpy(s_buffer, "Item\\ObjectComponents\\Head\\");
-    strcat(s_buffer, displayRec->m_modelTexture[0]);
-    strcat(s_buffer, ".blp");
-    strcpy(s_pathEnd2, s_buffer);
-
-    CCharacterComponent::AddLink(this->m_data.m_model, ATTACH_HELM, s_path, s_path2, itemVisual, displayRec);
+    const int n = std::snprintf(s_path2, sizeof(s_path2), "Item\\ObjectComponents\\Head\\%s.blp", displayRec->m_modelTexture[0]);
+    if (n <= 0 || size_t(n) >= sizeof(s_path2) ||
+        !CCharacterComponent::AddLink(this->m_data.m_model, ATTACH_HELM, s_path, s_path2, itemVisual, displayRec)) {
+        return;
+    }
 
     HelmetGeosetVisDataRec* visRec = g_helmetGeosetVisDataDB.GetRecord(displayRec->m_helmetGeosetVisID[this->m_data.m_preferences.m_sexID]);
 
@@ -5554,14 +5570,16 @@ bool CCharacterComponent::Init(ComponentData* data, const char* debug) {
 // VERIFY: 474cb696 manual
 // OFFSET: 0x004F2640
 void CCharacterComponent::AddItem(ITEM_SLOT itemSlot, const ItemDisplayInfoRec* displayRec, int32_t itemVisual) {
+    const bool replacingHelm = itemSlot == ITEMSLOT_HEAD && this->m_itemDisplayID[ITEMSLOT_HEAD] != 0;
     this->m_flags |= 0x4;
     this->m_itemDisplayID[itemSlot] = displayRec->m_id;
 
     switch (itemSlot) {
         case ITEMSLOT_HEAD:
             if (!this->IsHelmModelCorrect()) {
-                if (this->m_itemDisplayID[ITEMSLOT_HEAD]) {
+                if (replacingHelm) {
                     CCharacterComponent::RemoveLinkpt(this->m_data.m_model, ATTACH_HELM);
+                    this->RestoreHeadGeosets();
                 }
 
                 this->AddHelm(itemVisual);

@@ -108,7 +108,8 @@ class CM2Scene {
     int32_t Animate(const C3Vector& cameraPos);
     void BeginHitTest();
     int32_t ComputeRayDirAndLen(const C3Vector& start, const C3Vector& end, float t, float* length, C3Vector* dir);
-    CM2Model* CreateModel(const char* fileName, uint32_t flags);
+    enum class MissingModel { ErrorCube, Skip };
+    CM2Model* CreateModel(const char* fileName, uint32_t flags, MissingModel missing = MissingModel::ErrorCube);
     void Draw(M2PASS pass);
     CM2Model* DuplicateModel(CM2Model* model, uint32_t flags);
     void* EndHitTest(const C3Vector& start, const C3Vector& end, float& t, int32_t twoPass);

@@ -74,6 +74,12 @@ add_compile_definitions(
     _CRT_SECURE_NO_WARNINGS
 )
 
+# Keep std::mutex and condition_variable initialization compatible with older
+# MSVC runtimes, which may still be installed on Windows 7 clients.
+if (MSVC)
+    add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR=1)
+endif ()
+
 # Off by default: the client checks MPQ file MD5s (signaturefile) and GlueXML/FrameXML/AddOn .toc.sig files like the
 # original. ON accepts unsigned or modified game data and interface files.
 option(WOWDECOMP_DISABLE_SIGNATURE_CHECKS "Skip MPQ file signature and .toc signature checks" OFF)

@@ -497,7 +497,7 @@ void CM2SceneRender::DrawBatch() {
     this->SetupMaterial();
     this->SetupTextures();
 
-    if (CShaderEffect::s_enableShaders && (this->m_curType != this->m_prevType || this->m_curModel != this->m_prevModel || this->m_curSkinSection->m_boneComboIndex != this->m_prevSkinSection->m_boneComboIndex)) {
+    if (CShaderEffect::s_enableShaders && (this->m_curType != this->m_prevType || this->m_curModel != this->m_prevModel || this->m_curSkinSection->m_boneComboIndex != this->m_prevSkinSection->m_boneComboIndex || this->m_curSkinSection->m_boneCount != this->m_prevSkinSection->m_boneCount)) {
         // MODIFIED: the original wrote m_boneCount bones unconditionally, which ran off the end of the
         // 256-register shadow array (and of m_boneMatrices) on a section with more than 75. See
         // M2_MAX_PALETTE_REGISTERS in Model2/Types.h for the bound and why it exists.

@@ -14,6 +14,7 @@ class CM2Cache;
 class CM2Model;
 class CM2SequencePlayBack;
 class CM2Shared;
+class M2SequenceLoadState;
 class CShaderEffect;
 class CTexture;
 class SFileImpl;
@@ -73,11 +74,15 @@ class CM2Shared {
     /* 019C */ uint32_t m_lastUsedTime;
     /* 01A0 */ TSLink<CM2Shared> m_updateLink;
 
+    M2SequenceLoadState* m_sequenceLoadState;
+
     static void LoadFailedCallback(void* param);
     static void LoadSucceededCallback(void* param);
     static void LowPrioritySequenceFailedCallback(void* param);
     static void LowPrioritySequenceLoadedCallback(void* param);
     static void SkinProfileLoadedCallback(void* param);
+
+    void DiscardLowPrioritySequence(CM2SequenceLoad* load);
 
     CM2Shared(CM2Cache* cache);
     ~CM2Shared();

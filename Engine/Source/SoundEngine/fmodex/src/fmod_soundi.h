@@ -261,6 +261,8 @@ namespace FMOD
 
         virtual FMOD_RESULT  setSoundGroup        (SoundGroupI *soundgroup);
         virtual FMOD_RESULT  getSoundGroup        (SoundGroupI **soundgroup);
+        FMOD_RESULT          ensureSoundGroup     ();
+        FMOD_RESULT          setSoundGroupLocked  (SoundGroupI *soundgroup);
 
         virtual FMOD_RESULT  getNumSyncPoints     (int *numsyncpoints);
         virtual FMOD_RESULT  getSyncPoint         (int index, FMOD_SYNCPOINT **point);

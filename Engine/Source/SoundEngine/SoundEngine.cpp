@@ -1148,6 +1148,9 @@ FMOD::SoundGroup* SE2::CreateSoundGroup(const char* name, int32_t maxAudible) {
 
     FMOD_RESULT result = s_system->createSoundGroup(name, &soundGroup);
     SE_ERRCHECK(result);
+    if (result != FMOD_OK || !soundGroup) {
+        return nullptr;
+    }
 
     result = soundGroup->setMaxAudible(maxAudible);
     SE_ERRCHECK(result);
