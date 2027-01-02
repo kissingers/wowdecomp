@@ -1335,3 +1335,138 @@ LUA_API const char *lua_setupvalue (lua_State *L, int funcindex, int n) {
   return name;
 }
 
+
+#if defined(WOWDECOMP_ARCH_64)
+static TValue *getglobal_slot_fast (lua_State *L, Table *g, TString *key, unsigned int *slotIdx) {
+  unsigned int idx = *slotIdx;
+  if (idx < (unsigned int)sizenode(g)) {
+    Node *n = gnode(g, idx);
+    if (ttisstring(&n->i_key.tvk) && rawtsvalue(&n->i_key.tvk) == key)
+      return &n->i_val;
+  }
+  {
+    TValue *val = luaH_setstr(L, g, key);
+    Node *n = (Node *)((char *)val - offsetof(Node, i_val));
+    *slotIdx = (unsigned int)(n - g->node);
+    return val;
+  }
+}
+
+
+static void framescript_barriert (lua_State *L, Table *g, const TValue *val) {
+  if (valiswhite(val) && isblack(obj2gco(g))) {
+    if (G(L)->gcstate == GCSpropagate)
+      luaC_markwhite(L, gcvalue(val));
+    else
+      luaC_barrierback(L, g);
+  }
+}
+
+
+LUA_API void lua_framescript_initkey (lua_State *L, int idx, lua_GlobalKeySlot *slot) {
+  const TValue *o;
+  lua_lock(L);
+  o = index2adr(L, idx);
+  api_check(L, ttisstring(o));
+  slot->str = rawtsvalue(o);
+  slot->slotIdx = 0;
+  lua_unlock(L);
+}
+
+
+LUA_API void lua_framescript_pushglobals (lua_State *L, lua_GlobalKeySlot *thisKey, int objectRef,
+                                          lua_GlobalKeySlot *eventKey, int hasEvent,
+                                          lua_GlobalKeySlot *argKeys, int maxCachedArgs,
+                                          int argBase, int argCount) {
+  Table *g;
+  int start, argNum, i;
+  lua_lock(L);
+  g = hvalue(gt(L));
+  if (objectRef != 0) {
+    TValue *slot = getglobal_slot_fast(L, g, (TString *)thisKey->str, &thisKey->slotIdx);
+    const TValue *objVal = luaH_getnum(hvalue(registry(L)), objectRef);
+    setobj2s(L, L->top, slot);
+    api_incr_top(L);
+    setobj2t(L, slot, objVal);
+    framescript_barriert(L, g, objVal);
+  }
+  if (hasEvent && argCount > 0) {
+    TValue *slot = getglobal_slot_fast(L, g, (TString *)eventKey->str, &eventKey->slotIdx);
+    const TValue *evVal = L->base + (argBase - 1);
+    setobj2s(L, L->top, slot);
+    api_incr_top(L);
+    setobj2t(L, slot, evVal);
+    framescript_barriert(L, g, evVal);
+  }
+  start = (hasEvent && argCount > 0) ? 1 : 0;
+  for (i = start, argNum = 0; i < argCount && argNum < maxCachedArgs; i++, argNum++) {
+    TValue *slot = getglobal_slot_fast(L, g, (TString *)argKeys[argNum].str, &argKeys[argNum].slotIdx);
+    const TValue *argVal = L->base + (argBase - 1) + i;
+    setobj2s(L, L->top, slot);
+    api_incr_top(L);
+    setobj2t(L, slot, argVal);
+    framescript_barriert(L, g, argVal);
+  }
+  lua_unlock(L);
+}
+
+
+LUA_API void lua_framescript_popglobals (lua_State *L, lua_GlobalKeySlot *thisKey, int hasObject,
+                                         lua_GlobalKeySlot *eventKey, int hasEvent,
+                                         lua_GlobalKeySlot *argKeys, int maxCachedArgs,
+                                         int cachedArgNum) {
+  Table *g;
+  int i;
+  (void)maxCachedArgs;
+  lua_lock(L);
+  g = hvalue(gt(L));
+  for (i = cachedArgNum - 1; i >= 0; i--) {
+    TValue *slot;
+    const TValue *saved;
+    api_checknelems(L, 1);
+    slot = getglobal_slot_fast(L, g, (TString *)argKeys[i].str, &argKeys[i].slotIdx);
+    saved = L->top - 1;
+    setobj2t(L, slot, saved);
+    framescript_barriert(L, g, saved);
+    L->top--;
+  }
+  if (hasEvent) {
+    TValue *slot;
+    const TValue *saved;
+    api_checknelems(L, 1);
+    slot = getglobal_slot_fast(L, g, (TString *)eventKey->str, &eventKey->slotIdx);
+    saved = L->top - 1;
+    setobj2t(L, slot, saved);
+    framescript_barriert(L, g, saved);
+    L->top--;
+  }
+  if (hasObject) {
+    TValue *slot;
+    const TValue *saved;
+    api_checknelems(L, 1);
+    slot = getglobal_slot_fast(L, g, (TString *)thisKey->str, &thisKey->slotIdx);
+    saved = L->top - 1;
+    setobj2t(L, slot, saved);
+    framescript_barriert(L, g, saved);
+    L->top--;
+  }
+  lua_unlock(L);
+}
+
+
+LUA_API void lua_framescript_pushrange (lua_State *L, int startIdx, int count) {
+  StkId src;
+  int i;
+  if (count <= 0)
+    return;
+  lua_lock(L);
+  luaD_checkstack(L, count);
+  src = L->base + (startIdx - 1);
+  for (i = 0; i < count; i++) {
+    setobjs2s(L, L->top, src + i);
+    api_incr_top(L);
+  }
+  lua_unlock(L);
+}
+#endif
+
