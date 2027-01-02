@@ -11,3 +11,8 @@ target_include_directories(lua
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+
+if (MSVC)
+    # Preserve IEEE-754 NaN equality (!(a == a)) required by Lua 5.1 luai_numisnan under global /fp:fast.
+    target_compile_options(lua PRIVATE /fp:precise)
+endif ()

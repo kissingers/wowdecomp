@@ -1724,15 +1724,7 @@ void CM2Scene::SortAdditiveParticleElements(uint32_t pass) {
         element->m_sortKey = group;
     }
 
-#ifdef WOWDECOMP_ARCH_64
-    if (list.m_count > 1) {
-        std::sort(list.m_data, list.m_data + list.m_count, [this](uint32_t a, uint32_t b) {
-            return CM2Scene::SortAdditiveParticles(a, b, this) < 0;
-        });
-    }
-#else
     M2HeapSort(&CM2Scene::SortAdditiveParticles, list.m_data, list.m_count, this);
-#endif
 }
 
 // VERIFY: 3e6be15c manual

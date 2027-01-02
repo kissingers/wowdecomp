@@ -1662,7 +1662,10 @@ void SEFileSound::CompleteNonBlockingLoad() {
     this->m_loadCompleted = 1;
 
     if (this->m_stop) {
-        this->AbortNonBlockingLoad(FMOD_ERR_MAXAUDIBLE);
+        s_soundListCritSect.Enter();
+        this->m_deleteDelay = 0;
+        s_deleteList.LinkToTail(this);
+        s_soundListCritSect.Leave();
         return;
     }
 
@@ -3047,8 +3050,6 @@ void SE2::PlaySoundFromMemory(FMOD::System* system, const char* data, uint32_t l
         internal->m_deleteDelay = 0;
         s_deleteList.LinkToTail(internal);
         s_soundListCritSect.Leave();
-
-        s_createCritSect.Leave();
 
         return;
     }

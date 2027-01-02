@@ -2190,9 +2190,10 @@ CTexture::~CTexture() {
             this->m_asyncObject->m_userPostloadCallback = this->m_asyncObject->m_userPostUnloadCallback;
         } else {
             void* buffer = this->m_asyncObject->m_buffer;
+            uint32_t size = this->m_asyncObject->m_size;
 
             if (AsyncFile::Cancel(this->m_asyncObject, AsyncTextureDestroyedCallback)) {
-                FreeTextureRead(buffer, this->m_asyncObject->m_size);
+                FreeTextureRead(buffer, size);
             }
         }
     }

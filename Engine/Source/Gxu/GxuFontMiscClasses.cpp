@@ -412,7 +412,8 @@ void TEXTURECACHEROW::EvictGlyph(CHARCODEDESC* desc, CGxFont* font, uint32_t atl
                 freed += last->m_glyphEndPixel - last->m_glyphStartPixel + 1 + last->GapToPrevious();
                 font->m_activeCharacterCache.UnlinkNode(last);
                 font->m_activeCharacters.Unlink(last);
-                last = this->m_glyphlist.DeleteNode(last);
+                this->m_glyphlist.DeleteNode(last);
+                last = this->m_glyphlist.Tail();
             }
 
             break;

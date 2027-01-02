@@ -73,6 +73,13 @@ FMOD_OUTPUT_DESCRIPTION_EX *OutputWASAPI::getDescriptionEx()
     return &wasapioutput;
 }
 
+static void FormatWasapiDeviceName(char *name, size_t cap, const PROPVARIANT &desc, const PROPVARIANT &friendly)
+{
+    const wchar_t *d = (desc.vt == VT_LPWSTR && desc.pwszVal) ? desc.pwszVal : L"";
+    const wchar_t *f = (friendly.vt == VT_LPWSTR && friendly.pwszVal) ? friendly.pwszVal : L"";
+    _snprintf(name, cap - 1, "%S (%S)", d, f);
+    name[cap - 1] = '\0';
+}
 
 // VERIFY: c6e354fa manual
 // OFFSET: 0x00937370
@@ -109,7 +116,7 @@ FMOD_RESULT OutputWASAPI::enumerateDefaultDevices(IMMDeviceEnumerator *pEnumerat
             goto Exit;
         }
 
-        sprintf(name, "%S (%S)", description.pwszVal, friendlyname.pwszVal);
+        FormatWasapiDeviceName(name, sizeof(name), description, friendlyname);
 
         mRenderDrivers[0].name = (char *)FMOD_Memory_Calloc(FMOD_strlen(name) + 1);
         FMOD_strncpy(mRenderDrivers[0].name, name, FMOD_strlen(name));
@@ -165,7 +172,7 @@ FMOD_RESULT OutputWASAPI::enumerateDefaultDevices(IMMDeviceEnumerator *pEnumerat
             goto Exit;
         }
 
-        sprintf(name, "%S (%S)", description.pwszVal, friendlyname.pwszVal);
+        FormatWasapiDeviceName(name, sizeof(name), description, friendlyname);
 
         mCaptureDrivers[0].name = (char *)FMOD_Memory_Calloc(FMOD_strlen(name) + 1);
         FMOD_strncpy(mCaptureDrivers[0].name, name, FMOD_strlen(name));
@@ -234,6 +241,7 @@ FMOD_RESULT OutputWASAPI::enumerate()
             mRenderDrivers[i].name = NULL;
         }
         CoTaskMemFree(mRenderDrivers[i].id);
+        mRenderDrivers[i].id = NULL;
     }
     for (i = 0; i < mNumCaptureDrivers; i++)
     {
@@ -243,6 +251,7 @@ FMOD_RESULT OutputWASAPI::enumerate()
             mCaptureDrivers[i].name = NULL;
         }
         CoTaskMemFree(mCaptureDrivers[i].id);
+        mCaptureDrivers[i].id = NULL;
     }
     mNumRenderDrivers  = 0;
     mNumCaptureDrivers = 0;
@@ -301,7 +310,7 @@ FMOD_RESULT OutputWASAPI::enumerate()
             goto Exit;
         }
 
-        sprintf(name, "%S (%S)", description.pwszVal, friendlyname.pwszVal);
+        FormatWasapiDeviceName(name, sizeof(name), description, friendlyname);
 
         HRESULT hr = device->QueryInterface(IID_IMMEndpoint, (void **)&endpoint);
         if (SUCCEEDED(hr) && endpoint)
@@ -472,6 +481,11 @@ FMOD_RESULT OutputWASAPI::getDriverCapsEx(int id, FMOD_CAPS *caps, int *minfrequ
         return result;
     }
 
+    if (id < 0 || id >= mNumRenderDrivers)
+    {
+        return FMOD_ERR_INVALID_PARAM;
+    }
+
     if (CoCreateInstance(CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER, IID_IMMDeviceEnumerator, (void **)&enumerator) < 0)
     {
         result = FMOD_ERR_OUTPUT_INIT;
@@ -564,7 +578,7 @@ FMOD_RESULT OutputWASAPI::initEx(int selecteddriver, FMOD_INITFLAGS flags, int *
         return result;
     }
 
-    if (!mNumRenderDrivers)
+    if (selecteddriver < 0 || selecteddriver >= mNumRenderDrivers)
     {
         return FMOD_ERR_OUTPUT_INIT;
     }
@@ -754,6 +768,7 @@ FMOD_RESULT OutputWASAPI::close()
             mRenderDrivers[i].name = NULL;
         }
         CoTaskMemFree(mRenderDrivers[i].id);
+        mRenderDrivers[i].id = NULL;
     }
     for (i = 0; i < mNumCaptureDrivers; i++)
     {
@@ -763,6 +778,7 @@ FMOD_RESULT OutputWASAPI::close()
             mCaptureDrivers[i].name = NULL;
         }
         CoTaskMemFree(mCaptureDrivers[i].id);
+        mCaptureDrivers[i].id = NULL;
     }
     mNumRenderDrivers  = 0;
     mNumCaptureDrivers = 0;
@@ -978,7 +994,7 @@ FMOD_RESULT OutputWASAPI::recordUpdate()
         {
             int blockalign = mRecordBlockAlign;
 
-            for (int count = 0; count <= (int)numframes; count++)
+            for (int count = 0; count < (int)numframes; count++)
             {
                 FMOD_memcpy(dest, src, blockalign);
 
@@ -1100,6 +1116,11 @@ FMOD_RESULT OutputWASAPI::recordGetDriverCaps(int id, FMOD_CAPS *caps, int *minf
         return result;
     }
 
+    if (id < 0 || id >= mNumCaptureDrivers)
+    {
+        return FMOD_ERR_INVALID_PARAM;
+    }
+
     if (CoCreateInstance(CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER, IID_IMMDeviceEnumerator, (void **)&enumerator) < 0)
     {
         result = FMOD_ERR_OUTPUT_INIT;
@@ -1174,7 +1195,7 @@ FMOD_RESULT OutputWASAPI::recordStart(int id, Sound *sound, bool loop)
         return result;
     }
 
-    if (!mNumCaptureDrivers)
+    if (id < 0 || id >= mNumCaptureDrivers)
     {
         return FMOD_ERR_OUTPUT_INIT;
     }
