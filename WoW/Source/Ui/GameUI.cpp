@@ -2023,6 +2023,7 @@ int32_t CGGameUI::Idle(const void* data, void* param) {
         LoadingScreenEnable(CGGameUI::m_iCurrentMapID, false);
         ClientServices::Connection()->CharacterAbortLogout();
         CGGameUI::Shutdown();
+        RefreshAddOnsForReload();
         CGGameUI::InitializeFrameXML();
         CVehiclePassenger_C::OnReloadUI();
         LoadingScreenDisable();
