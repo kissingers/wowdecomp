@@ -1620,6 +1620,13 @@ int32_t SEFileSound::IsReadyForRelease() {
 
     this->m_sound->readyForRelease(&ready);
 
+    // FMOD only marks a stream readyForRelease after playback finishes; release failed or stopped-before-play streams once open settles.
+    if (!ready && !this->m_playTime) {
+        FMOD_OPENSTATE state = FMOD_OPENSTATE_LOADING;
+        this->m_sound->getOpenState(&state, nullptr, nullptr);
+        ready = state == FMOD_OPENSTATE_READY || state == FMOD_OPENSTATE_ERROR;
+    }
+
     return ready;
 }
 

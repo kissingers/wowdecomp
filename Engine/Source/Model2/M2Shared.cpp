@@ -510,8 +510,17 @@ int32_t CM2Shared::SetVertices(uint32_t texCoordIndex) {
                 uint32_t end = section->m_vertexStart + section->m_vertexCount;
 
                 for (uint32_t j = section->m_vertexStart; j < end; j++) {
-                    memcpy(&vertices[j], &this->m_data->m_vertices[this->m_skinData->m_vertices[j]], sizeof(M2Vertex));
-                    *reinterpret_cast<uint32_t*>(&vertices[j].m_indices) = boneOffset + *reinterpret_cast<uint32_t*>(&this->m_skinData->m_bones[j]);
+                    const M2Vertex& source = this->m_data->m_vertices[this->m_skinData->m_vertices[j]];
+                    memcpy(&vertices[j], &source, sizeof(M2Vertex));
+                    uint32_t boneIndices = *reinterpret_cast<uint32_t*>(&this->m_skinData->m_bones[j]);
+                    uint32_t weights = *reinterpret_cast<const uint32_t*>(&source.m_weights);
+                    // Zero bone indices for zero-weight slots (1..3) to avoid 0 * NaN in shaders on custom/HD skins; keep slot 0 intact.
+                    for (uint32_t mask = 0xFF00; mask; mask <<= 8) {
+                        if (!(weights & mask)) {
+                            boneIndices &= ~mask;
+                        }
+                    }
+                    *reinterpret_cast<uint32_t*>(&vertices[j].m_indices) = boneOffset + boneIndices;
                 }
             }
 
@@ -1199,6 +1208,19 @@ void CM2Shared::SubstituteSpecializedShaders() {
 // OFFSET: 0x00837A40
 int32_t CM2Shared::InitializeSkinProfile() {
     M2SkinProfile* skinData = this->m_skinData;
+    const uint32_t modelVertices = this->m_data->m_vertices.m_count;
+    uint32_t missingVertices = 0;
+
+    for (uint32_t i = 0; i < skinData->m_vertices.m_count; i++) {
+        if (skinData->m_vertices[i] >= modelVertices) {
+            skinData->m_vertices[i] = 0;
+            missingVertices++;
+        }
+    }
+
+    if (missingVertices && !modelVertices) {
+        return 0;
+    }
 
     this->m_maxInstances = skinData->m_indices.m_count ? 0x10000 / skinData->m_indices.m_count : 1;
 

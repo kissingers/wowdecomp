@@ -2392,7 +2392,7 @@ ITEMSWAP::ITEMSWAP() {
     this->m_srcSlot = 0xFFFFFFFF;
     this->m_dstSlot = 0xFFFFFFFF;
     this->m_itemId = 0;
-    this->m_item = nullptr;
+    this->m_item = WOWGUID();
 }
 
 // VERIFY: baa57619 auto
@@ -2414,13 +2414,7 @@ uint32_t FindEmptySwapIndex() {
     // 复用的空闲槽也可能残留上一次的字段。统一初始化，尤其是 m_item：
     // 若它残留堆上的字符串指针（例如图标路径尾部的 ".blp"），
     // EquipPendingItem -> ClearPendingEquip 会把它当成 CGItem_C* 解引用而崩溃。
-    ITEMSWAP& swap = s_itemSwaps.m_data[index];
-    swap.m_srcContainer = WOWGUID();
-    swap.m_dstContainer = WOWGUID();
-    swap.m_srcSlot = 0xFFFFFFFF;
-    swap.m_dstSlot = 0xFFFFFFFF;
-    swap.m_itemId = 0;
-    swap.m_item = nullptr;
+    s_itemSwaps.m_data[index] = ITEMSWAP();
 
     return index;
 }
@@ -9886,26 +9880,18 @@ static void AutoEquipItemCallback(int32_t id, const WOWGUID& guid, void* param, 
     WOWGUID none = WOWGUID();
     ItemStats_C* stats = g_itemDBCache.GetRecord(id, none, nullptr, nullptr, false);
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
-    uint32_t count = s_itemSwaps.m_count;
+    for (uint32_t i = 0; i < s_itemSwaps.m_count; i++) {
+        ITEMSWAP swap = s_itemSwaps.m_data[i];
 
-    for (uint32_t i = 0; i < count; i++) {
-        ITEMSWAP& swap = s_itemSwaps.m_data[i];
-
-        if (swap.m_itemId != id) {
+        if (swap.m_itemId != id || !swap.m_item) {
             continue;
         }
 
-        if (stats && player) {
-            player->AutoEquipItemToSlot(swap.m_item, swap.m_srcSlot, 0);
-        }
+        s_itemSwaps.m_data[i] = ITEMSWAP();
 
-        ITEMSWAP& entry = s_itemSwaps.m_data[i];
-        entry.m_srcContainer = WOWGUID();
-        entry.m_dstContainer = WOWGUID();
-        entry.m_srcSlot = 0xFFFFFFFF;
-        entry.m_dstSlot = 0xFFFFFFFF;
-        entry.m_itemId = 0;
-        entry.m_item = nullptr;
+        if (stats && player) {
+            player->AutoEquipItemToSlot(static_cast<CGItem_C*>(ClntObjMgrObjectPtr(swap.m_item, TYPE_ITEM, __FILE__, __LINE__)), swap.m_srcSlot, 0);
+        }
     }
 }
 
@@ -9971,31 +9957,18 @@ static void SwapItemsStatsCallback(int32_t id, const WOWGUID& guid, void* param,
     WOWGUID none = WOWGUID();
     ItemStats_C* stats = g_itemDBCache.GetRecord(id, none, nullptr, nullptr, false);
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
-    uint32_t count = s_itemSwaps.m_count;
+    for (uint32_t i = 0; i < s_itemSwaps.m_count; i++) {
+        ITEMSWAP swap = s_itemSwaps.m_data[i];
 
-    for (uint32_t i = 0; i < count; i++) {
-        ITEMSWAP& swap = s_itemSwaps.m_data[i];
-
-        if (swap.m_itemId != id) {
+        if (swap.m_itemId != id || swap.m_item || !swap.m_dstContainer) {
             continue;
         }
 
-        WOWGUID srcContainer = swap.m_srcContainer;
-        uint32_t srcSlot = swap.m_srcSlot;
-        WOWGUID dstContainer = swap.m_dstContainer;
-        uint32_t dstSlot = swap.m_dstSlot;
+        s_itemSwaps.m_data[i] = ITEMSWAP();
 
         if (stats && player) {
-            player->SwapItems(WOWGUID(), srcContainer, srcSlot, dstContainer, dstSlot, 0);
+            player->SwapItems(WOWGUID(), swap.m_srcContainer, swap.m_srcSlot, swap.m_dstContainer, swap.m_dstSlot, 0);
         }
-
-        ITEMSWAP& entry = s_itemSwaps.m_data[i];
-        entry.m_srcContainer = WOWGUID();
-        entry.m_dstContainer = WOWGUID();
-        entry.m_srcSlot = 0xFFFFFFFF;
-        entry.m_dstSlot = 0xFFFFFFFF;
-        entry.m_itemId = 0;
-        entry.m_item = nullptr;
     }
 }
 
@@ -10069,7 +10042,7 @@ void CGPlayer_C::SwapItems(WOWGUID item, WOWGUID srcContainer, uint32_t srcSlot,
                 s_itemSwaps.m_data[index].m_dstContainer = dstContainer;
                 s_itemSwaps.m_data[index].m_dstSlot = dstSlot;
                 s_itemSwaps.m_data[index].m_itemId = bagItem->m_obj->m_entryID;
-                s_itemSwaps.m_data[index].m_item = nullptr;
+                s_itemSwaps.m_data[index].m_item = WOWGUID();
                 return;
             }
 
@@ -10080,7 +10053,7 @@ void CGPlayer_C::SwapItems(WOWGUID item, WOWGUID srcContainer, uint32_t srcSlot,
                 s_itemSwaps.m_data[index].m_dstContainer = dstContainer;
                 s_itemSwaps.m_data[index].m_dstSlot = dstSlot;
                 s_itemSwaps.m_data[index].m_itemId = bagItem->m_obj->m_entryID;
-                s_itemSwaps.m_data[index].m_item = nullptr;
+                s_itemSwaps.m_data[index].m_item = WOWGUID();
                 FrameScript_SignalEvent(SCRIPT_EVENT_EQUIP_BIND_CONFIRM, "%d", index);
                 return;
             }
@@ -10246,7 +10219,7 @@ void CGPlayer_C::AutoEquipCursorItem(int32_t ignoreBind) {
                 s_itemSwaps.m_data[index].m_dstContainer = WOWGUID();
                 s_itemSwaps.m_data[index].m_dstSlot = 0;
                 s_itemSwaps.m_data[index].m_itemId = itemObject->m_obj->m_entryID;
-                s_itemSwaps.m_data[index].m_item = nullptr;
+                s_itemSwaps.m_data[index].m_item = WOWGUID();
                 FrameScript_SignalEvent(SCRIPT_EVENT_AUTOEQUIP_BIND_CONFIRM, "%d", index);
                 return;
             }
@@ -11211,7 +11184,7 @@ void CGPlayer_C::AutoEquipItemToSlot(CGItem_C* item, uint32_t slot, int32_t igno
 
         if (!stats) {
             uint32_t index = FindEmptySwapIndex();
-            s_itemSwaps.m_data[index].m_item = item;
+            s_itemSwaps.m_data[index].m_item = guid;
             s_itemSwaps.m_data[index].m_srcSlot = slot;
             s_itemSwaps.m_data[index].m_srcContainer = item->m_item->m_itemFieldContained;
             s_itemSwaps.m_data[index].m_dstContainer = WOWGUID();
@@ -11224,7 +11197,7 @@ void CGPlayer_C::AutoEquipItemToSlot(CGItem_C* item, uint32_t slot, int32_t igno
 
         if (stats->m_bonding == 2 && this->CanUseItem(stats, error)) {
             uint32_t index = FindEmptySwapIndex();
-            s_itemSwaps.m_data[index].m_item = item;
+            s_itemSwaps.m_data[index].m_item = guid;
             s_itemSwaps.m_data[index].m_srcSlot = slot;
             s_itemSwaps.m_data[index].m_srcContainer = item->m_item->m_itemFieldContained;
             s_itemSwaps.m_data[index].m_dstContainer = WOWGUID();
@@ -11250,47 +11223,39 @@ void CGPlayer_C::ClearPendingEquip(uint32_t index, int32_t equip) {
         return;
     }
 
-    ITEMSWAP* swap = &s_itemSwaps.m_data[index];
+    ITEMSWAP swap = s_itemSwaps.m_data[index];
 
-    // 空槽位（三个容器/物品字段都为空）不可能是待确认的装备操作，
-    // 直接返回，避免把残留的 m_item 当作有效物品对象。
-    if (!swap->m_srcContainer && !swap->m_dstContainer && !swap->m_item) {
+    if (!swap.m_srcContainer && !swap.m_dstContainer && !swap.m_item) {
         return;
     }
 
+    s_itemSwaps.m_data[index] = ITEMSWAP();
+
     if (equip) {
-        if (swap->m_item) {
-            this->AutoEquipItemToSlot(swap->m_item, swap->m_srcSlot, 1);
-        } else if (swap->m_dstContainer) {
-            this->SwapItems(WOWGUID(), swap->m_srcContainer, swap->m_srcSlot, swap->m_dstContainer, swap->m_dstSlot, 1);
+        if (swap.m_item) {
+            this->AutoEquipItemToSlot(static_cast<CGItem_C*>(ClntObjMgrObjectPtr(swap.m_item, TYPE_ITEM, __FILE__, __LINE__)), swap.m_srcSlot, 1);
+        } else if (swap.m_dstContainer) {
+            this->SwapItems(WOWGUID(), swap.m_srcContainer, swap.m_srcSlot, swap.m_dstContainer, swap.m_dstSlot, 1);
         } else {
-            this->AutoEquipItem(swap->m_srcContainer, swap->m_srcSlot, 1);
+            this->AutoEquipItem(swap.m_srcContainer, swap.m_srcSlot, 1);
         }
     } else {
-        CGObject_C* source = ClntObjMgrObjectPtr(swap->m_srcContainer, TYPE_OBJECT, __FILE__, __LINE__);
+        CGObject_C* source = ClntObjMgrObjectPtr(swap.m_srcContainer, TYPE_OBJECT, __FILE__, __LINE__);
 
         if (source && source->GetBag()) {
             WOWGUID item;
-            item.m_guid = source->GetBag()->GetItemGuid(swap->m_srcSlot);
+            item.m_guid = source->GetBag()->GetItemGuid(swap.m_srcSlot);
             CGGameUI::UnlockItem(item);
         }
 
-        CGObject_C* destination = ClntObjMgrObjectPtr(swap->m_dstContainer, TYPE_OBJECT, __FILE__, __LINE__);
+        CGObject_C* destination = ClntObjMgrObjectPtr(swap.m_dstContainer, TYPE_OBJECT, __FILE__, __LINE__);
 
         if (destination && destination->GetBag()) {
             WOWGUID item;
-            item.m_guid = destination->GetBag()->GetItemGuid(swap->m_dstSlot);
+            item.m_guid = destination->GetBag()->GetItemGuid(swap.m_dstSlot);
             CGGameUI::UnlockItem(item);
         }
     }
-
-    swap = &s_itemSwaps.m_data[index];
-    swap->m_srcContainer = WOWGUID();
-    swap->m_dstContainer = WOWGUID();
-    swap->m_itemId = 0;
-    swap->m_item = nullptr;
-    swap->m_srcSlot = 0xFFFFFFFF;
-    swap->m_dstSlot = 0xFFFFFFFF;
 }
 
 // VERIFY: 71adbe9a auto
@@ -14557,7 +14522,7 @@ void __stdcall CGPlayer_C::ServerBindConfirm(WOWGUID item, uint64_t srcContainer
     swap->m_dstContainer.m_guid = dstContainer;
     swap->m_dstSlot = dstSlot;
     swap->m_itemId = object->m_obj->m_entryID;
-    swap->m_item = nullptr;
+    swap->m_item = WOWGUID();
     FrameScript_SignalEvent(SCRIPT_EVENT_AUTOEQUIP_BIND_CONFIRM, "%d", index);
 }
 

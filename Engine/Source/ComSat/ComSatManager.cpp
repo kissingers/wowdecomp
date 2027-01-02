@@ -320,7 +320,7 @@ bool ComSat::Manager::PackBitpackedVariableBitrateData(uint8_t player, uint8_t* 
     }
     *reinterpret_cast<uint16_t*>(buffer) = localTalker->m_frames[0].m_sequence;
     size += 2;
-    ComSat::BitPacker packer(buffer + size, 2560 - size);
+    ComSat::BitPacker packer(buffer + size, 8 * (2560 - size));
     for (int32_t i = 0; i < static_cast<int32_t>(localTalker->m_frameCount); i++) {
         packer.PackBits(localTalker->m_frames[i].m_data, localTalker->m_frames[i].m_bits);
     }
@@ -357,7 +357,7 @@ bool ComSat::Manager::PackVariableBitrateData(uint8_t player, uint8_t* buffer, i
         buffer[size] = length;
         size++;
     }
-    ComSat::BitPacker packer(buffer + size, 2560 - size);
+    ComSat::BitPacker packer(buffer + size, 8 * (2560 - size));
     for (int32_t i = 0; i < static_cast<int32_t>(localTalker->m_frameCount); i++) {
         packer.PackBits(localTalker->m_frames[i].m_data, localTalker->m_frames[i].m_bits);
     }

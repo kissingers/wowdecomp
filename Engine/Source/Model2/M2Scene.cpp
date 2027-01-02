@@ -212,8 +212,13 @@ static uint32_t __stdcall HashDoodadElement(const M2Element* element) {
     const CM2Lighting* lighting = model->m_currentLighting;
     uint32_t colorIndex = element->m_batch->m_colorIndex;
 
-    const uint32_t* light = reinterpret_cast<const uint32_t*>(lighting);
-    uint32_t hash = light[23] + 19 * (light[22] + 19 * (light[21] + 19 * (light[26] + 19 * (light[25] + 19 * (19 * (light[48] + 19 * (light[47] + 19 * (19 * (light[43] + 19 * (light[42] + 19 * (element->m_index + 19 * static_cast<uint32_t>(reinterpret_cast<uintptr_t>(model->m_shared))))) + light[46]))) + light[24])))));
+    const uint32_t* fogStart = reinterpret_cast<const uint32_t*>(&lighting->m_fogStart);
+    const uint32_t* fogEnd = reinterpret_cast<const uint32_t*>(&lighting->m_fogEnd);
+    const uint32_t* fogColor = reinterpret_cast<const uint32_t*>(&lighting->m_fogColor);
+    const uint32_t* sunDiffuse = reinterpret_cast<const uint32_t*>(&lighting->m_sunDiffuse);
+    const uint32_t* sunAmbient = reinterpret_cast<const uint32_t*>(&lighting->m_sunAmbient);
+    uint32_t hash = element->m_index + 19 * static_cast<uint32_t>(reinterpret_cast<uintptr_t>(model->m_shared));
+    hash = sunAmbient[2] + 19 * (sunAmbient[1] + 19 * (sunAmbient[0] + 19 * (sunDiffuse[2] + 19 * (sunDiffuse[1] + 19 * (19 * (fogColor[2] + 19 * (fogColor[1] + 19 * (19 * (fogEnd[0] + 19 * (fogStart[0] + 19 * hash)) + fogColor[0]))) + sunDiffuse[0])))));
 
     if (colorIndex < model->m_shared->m_data->m_colors.m_count) {
         const uint32_t* color = reinterpret_cast<const uint32_t*>(&model->m_colors[colorIndex].m_colorTrack.m_currentValue);

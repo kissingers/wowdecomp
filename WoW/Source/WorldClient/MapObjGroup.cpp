@@ -1582,6 +1582,10 @@ int32_t CMapObjGroup::GetLiquidType(uint32_t groupLiquid) {
         }
     }
 
+    if (groupLiquid && !g_liquidTypeDB.GetRecord(groupLiquid)) {
+        return (this->m_flags & 0x80000) ? 14 : 13;
+    }
+
     return groupLiquid;
 }
 

@@ -62,7 +62,7 @@ static void FlushLog(_LOG* logptr) {
     if (logptr->bufferused) {
         DWORD byteswritten;
         WriteFile(logptr->file, logptr->buffer, logptr->bufferused, &byteswritten, nullptr);
-        FlushFileBuffers(logptr->file);
+        // WriteFile already enters OS cache so crashes retain logs without ~3ms sync flush stalls.
         logptr->bufferused = 0;
         logptr->pendpoint = 0;
     }

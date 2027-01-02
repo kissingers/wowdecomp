@@ -5554,7 +5554,7 @@ bool CCharacterComponent::Init(ComponentData* data, const char* debug) {
     }
 
     ChrRacesRec* raceRec = g_chrRacesDB.GetRecord(this->m_data.m_preferences.m_raceID);
-    this->m_flags = (this->m_flags & ~0x10) | (((raceRec->m_flags & 0x2) != 0) << 4);
+    this->m_flags = (this->m_flags & ~0x10) | ((((raceRec ? raceRec->m_flags : 0) & 0x2) != 0) << 4);
 
     if (dataFlags & 0x1) {
         this->SkinNpc(debug);
