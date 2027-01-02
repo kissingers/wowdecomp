@@ -40,7 +40,8 @@ static void LoadSuccessCallback(void* param) {
     AsyncFileReadDestroyObject(object);
     BLPHeader* header = entry->m_data;
     entry->m_asyncObject = nullptr;
-    if (readFailed || !header || entry->m_size < offsetof(BLPHeader, m_extended) || !CBLPFile::ValidateHeader(*header)) {
+    if (readFailed || !header || entry->m_size < offsetof(BLPHeader, m_extended) || !CBLPFile::ValidateHeader(*header) ||
+        (header->m_colorEncoding == COLOR_PAL && entry->m_size < sizeof(BLPHeader))) {
         entry->m_loadFailed = 1;
         return;
     }
@@ -69,14 +70,33 @@ int32_t CACHEENTRY::LoadTexture() {
         return 0;
     }
 
+    uint32_t sizeHigh = 0;
+    const uint32_t fileSize = SFileGetFileSize(file, &sizeHigh);
+#if defined(WOWDECOMP_ARCH_64)
+    constexpr uint32_t kMaxSize = 512u << 20;
+#else
+    constexpr uint32_t kMaxSize = (1u << 20) - 1;
+#endif
+    if (sizeHigh || !fileSize || fileSize > kMaxSize) {
+        SFileCloseFile(file);
+        this->m_loadFailed = 1;
+        return 0;
+    }
+
+    this->m_data = static_cast<BLPHeader*>(SMemAlloc(fileSize, __FILE__, __LINE__, 0));
+    if (!this->m_data) {
+        SFileCloseFile(file);
+        this->m_loadFailed = 1;
+        return 0;
+    }
+
+    this->m_size = fileSize;
     this->m_asyncObject = AsyncFileReadAllocObject();
     this->m_asyncObject->m_userArg = this;
     this->m_asyncObject->m_userPostloadCallback = reinterpret_cast<void*>(&LoadSuccessCallback);
     this->m_asyncObject->m_file = file;
-    this->m_asyncObject->m_size = SFileGetFileSize(file, nullptr);
+    this->m_asyncObject->m_size = fileSize;
     this->m_asyncObject->m_priority = 130;
-    this->m_size = this->m_asyncObject->m_size;
-    this->m_data = static_cast<BLPHeader*>(SMemAlloc(this->m_size, __FILE__, __LINE__, 0));
     this->m_asyncObject->m_buffer = this->m_data;
     AsyncFileReadObject(this->m_asyncObject, 0);
 

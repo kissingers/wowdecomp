@@ -1607,7 +1607,7 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, uint
 // VERIFY: b8d661f9 manual
 // OFFSET: 0x0083CA90
 int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, CAsyncObject* object) {
-    if (!this->m_data || !this->m_sequenceLoadState || !object || !object->m_buffer) {
+    if (!this->m_data || !this->m_sequenceLoadState || !object || !object->m_buffer || object->m_readFailed) {
         return 0;
     }
 
@@ -1666,7 +1666,9 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, CAsy
 // OFFSET: 0x0083CB10
 void CM2Shared::SkinProfileLoadedCallback(void* param) {
     CM2Shared* shared = static_cast<CM2Shared*>(param);
-    shared->FinishLoadingSkinProfile(shared->m_asyncObject->m_size);
+    if (!shared->m_asyncObject->m_readFailed) {
+        shared->FinishLoadingSkinProfile(shared->m_asyncObject->m_size);
+    }
     AsyncFileReadDestroyObject(shared->m_asyncObject);
     shared->m_asyncObject = nullptr;
 }
@@ -1865,9 +1867,12 @@ int32_t CM2Shared::FinishLoading() {
 // OFFSET: 0x0083D340
 void CM2Shared::LoadSucceededCallback(void* param) {
     CM2Shared* shared = static_cast<CM2Shared*>(param);
+    const bool readFailed = shared->m_asyncObject->m_readFailed != 0;
     AsyncFileReadDestroyObject(shared->m_asyncObject);
     shared->m_asyncObject = nullptr;
-    shared->FinishLoading();
+    if (!readFailed) {
+        shared->FinishLoading();
+    }
 }
 
 // INLINED
