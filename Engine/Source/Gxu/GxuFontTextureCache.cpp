@@ -417,24 +417,30 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
         return;
     }
 
-    uint8_t* state = AcquireHighResolutionOutlineState(atlasSize * cellHeight);
+    const uint32_t planeBytes = atlasSize * cellHeight;
+    uint8_t* buffer = AcquireHighResolutionOutlineState(planeBytes * 2);
 
-    if (!state) {
+    if (!buffer) {
         return;
     }
 
-    memset(state, 0, atlasSize * cellHeight);
+    uint8_t* state = buffer;
+    uint8_t* coverage = buffer + planeBytes;
+    memset(buffer, 0, planeBytes * 2);
 
-    for (uint32_t y = 0; y < data.m_glyphHeight && firstGlyphRow + y < cellHeight; y++) {
-        uint8_t* stateRow = state + (firstGlyphRow + y) * atlasSize;
-        uint32_t* destRow = dest + (firstGlyphRow + y) * atlasSize;
+    const uint32_t dstY0 = firstGlyphRow + 1;
+    const uint32_t dstX0 = outlinePasses;
 
-        for (uint32_t x = 0; x < data.m_glyphWidth && x < cellWidth; x++) {
+    for (uint32_t y = 0; y < data.m_glyphHeight && dstY0 + y < cellHeight; y++) {
+        uint8_t* stateRow = state + (dstY0 + y) * atlasSize;
+        uint8_t* covRow = coverage + (dstY0 + y) * atlasSize;
+
+        for (uint32_t x = 0; x < data.m_glyphWidth && dstX0 + x < cellWidth; x++) {
             uint8_t value = monochrome ? static_cast<uint8_t>(((source[x >> 3] >> (7 - (x & 7))) & 1) * 0xFF) : source[x];
 
             if (value) {
-                stateRow[x] = 1;
-                destRow[x] = (static_cast<uint32_t>(value) << 24) | 0x00FFFFFF;
+                stateRow[dstX0 + x] = 1;
+                covRow[dstX0 + x] = value;
             }
         }
 
@@ -442,14 +448,14 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
     }
 
     for (uint32_t pass = 0; pass < outlinePasses; pass++) {
-        uint8_t value = static_cast<uint8_t>(pass + 2);
-        uint8_t mask = static_cast<uint8_t>((1 << (pass + 1)) | 1);
+        const uint8_t srcMask = (pass == 0) ? 1u : 3u;
+        const uint8_t writeVal = (pass == 0) ? 2u : 4u;
 
         for (uint32_t y = 0; y < cellHeight; y++) {
             uint8_t* row = state + y * atlasSize;
 
             for (uint32_t x = 0; x < cellWidth; x++) {
-                if (row[x] & mask) {
+                if (row[x] & (srcMask | writeVal)) {
                     continue;
                 }
 
@@ -471,7 +477,7 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
                             continue;
                         }
 
-                        if (neighbour[nx] & mask) {
+                        if (neighbour[nx] & srcMask) {
                             found = true;
                             break;
                         }
@@ -479,7 +485,7 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
                 }
 
                 if (found) {
-                    row[x] = value;
+                    row[x] = writeVal;
                 }
             }
         }
@@ -487,10 +493,16 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
 
     for (uint32_t y = 0; y < cellHeight; y++) {
         const uint8_t* stateRow = state + y * atlasSize;
+        const uint8_t* covRow = coverage + y * atlasSize;
         uint32_t* destRow = dest + y * atlasSize;
 
         for (uint32_t x = 0; x < cellWidth; x++) {
-            if (stateRow[x] < 2) {
+            if (!stateRow[x]) {
+                continue;
+            }
+
+            if (monochrome) {
+                destRow[x] = covRow[x] ? 0xFFFFFFFFu : 0xFF000000u;
                 continue;
             }
 
@@ -518,8 +530,14 @@ void TEXTURECACHE::PasteGlyphHighResolution(const GLYPHBITMAPDATA& data, uint32_
                 }
             }
 
-            uint32_t alpha = static_cast<uint32_t>(s_outlineAlpha[filled]) * 17;
-            destRow[x] = (alpha << 24) | 0x00FFFFFF;
+            uint32_t alpha = static_cast<uint32_t>(s_outlineAlpha[filled]) * 17u;
+            uint32_t cov = covRow[x];
+
+            if (!cov) {
+                destRow[x] = alpha << 24;
+            } else {
+                destRow[x] = (alpha << 24) | (cov << 16) | (cov << 8) | cov;
+            }
         }
     }
 }

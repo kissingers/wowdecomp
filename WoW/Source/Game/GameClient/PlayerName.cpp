@@ -97,7 +97,16 @@ void PlayerNameInitialize() {
     const char* fontName;
 
     if (FrameScript_GetVariable("UNIT_NAME_FONT", fontName)) {
+#ifdef WOWDECOMP_ARCH_64
+        const uint32_t screenHeight = g_heightPixels ? g_heightPixels : 1080u;
+        float fontHeight = 64.0f / static_cast<float>(screenHeight);
+        if (fontHeight > 0.99f) {
+            fontHeight = 0.99f;
+        }
+        GxuFontCreateFont(fontName, fontHeight, s_playerNameFont, GXU_FONT_FLAG_LINEAR_FILTER | GXU_FONT_FLAG_HIGH_RESOLUTION);
+#else
         GxuFontCreateFont(fontName, 0.99f, s_playerNameFont, 4);
+#endif
     }
 
     s_playerNameBatch = GxuFontCreateBatch(true, true);
