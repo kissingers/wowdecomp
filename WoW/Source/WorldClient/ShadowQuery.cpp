@@ -60,9 +60,16 @@ static bool s_bandOptimized[3] = { false, false, false };
 static std::vector<CM2Model*> s_bandShadowModels[3];
 static CShaderEffect* s_shadowRenderEffect = nullptr;
 static uint32_t s_shadowRenderEffectGen = 0;
+static bool s_intDynShadowClean = false;
+static CGxTex* s_intDynShadowTarget = nullptr;
+static CGxTex* s_intDynShadowDepth = nullptr;
+static uint32_t s_intDynShadowSize = 0;
 
 static void CullBandShadowCasters(CShadowCacheQueryData& data, int32_t band, std::vector<CM2Model*>& outModels) {
     outModels.clear();
+    if (!data.m_queryFlags[band]) {
+        return;
+    }
 
     float minSize;
     float maxSize;
@@ -215,6 +222,9 @@ static void CullBandShadowCasters(CShadowCacheQueryData& data, int32_t band, std
 
 static void CullBandShadowCastersFrustum(CShadowCacheQueryData& data, int32_t band, std::vector<CM2Model*>& outModels) {
     outModels.clear();
+    if (!data.m_queryFlags[band]) {
+        return;
+    }
 
     CAaBox& extents = data.m_extents[band];
     CFrustum& bandFrustum = data.m_bandFrustums[band];
@@ -519,6 +529,15 @@ void CShadowQuery::FrustumCallback(CFrustum& frustum, C44Matrix& matrix, const C
     box.t = C3Vector::Min(box.t, C3Vector(1.0f, 1.0f, 1.0f));
 
     if (box.t.x > box.b.x && box.t.y > box.b.y && box.t.z > box.b.z) {
+#ifdef WOWDECOMP_ARCH_64
+        if (data.m_useFrustum && band >= 1 && data.m_active[band]) {
+            const float pad = 0.04f;
+            box.b.x = box.b.x - pad < -1.0f ? -1.0f : box.b.x - pad;
+            box.b.y = box.b.y - pad < -1.0f ? -1.0f : box.b.y - pad;
+            box.t.x = box.t.x + pad > 1.0f ? 1.0f : box.t.x + pad;
+            box.t.y = box.t.y + pad > 1.0f ? 1.0f : box.t.y + pad;
+        }
+#endif
         C44Matrix ortho;
         GxuXformCreateOrtho(-(bounds[0] * box.b.x), bounds[1] * box.t.x, -(bounds[2] * box.b.y), box.t.y * bounds[3], 1.0f, 4000.0f, ortho);
         GxuXformCalcFrustumCorners(view, ortho, corners);
@@ -605,7 +624,13 @@ int32_t CShadowQuery::QueryCallback(CShadowCacheQueryData& data, uint32_t frame)
             center.z = center.z * 0.25f;
             CWorldScene::CreateOcclusionVolumes(&center, frustum.corners, 1);
 #ifdef WOWDECOMP_ARCH_64
-            if (data.m_lastBand > 0 && RenderJobSystem::GetWorkerCount() > 0) {
+            uint32_t activeBands = 0;
+            for (int32_t b = 0; b <= data.m_lastBand; b++) {
+                if (data.m_queryFlags[b]) {
+                    activeBands++;
+                }
+            }
+            if (activeBands > 1 && RenderJobSystem::GetWorkerCount() > 0) {
                 const uint32_t bandCount = static_cast<uint32_t>(data.m_lastBand + 1);
 
                 RenderJobSystem::ParallelFor(bandCount, 1, [&data](uint32_t begin, uint32_t end, uint32_t) {
@@ -615,6 +640,9 @@ int32_t CShadowQuery::QueryCallback(CShadowCacheQueryData& data, uint32_t frame)
                 });
 
                 for (uint32_t b = 0; b < bandCount; b++) {
+                    if (!data.m_queryFlags[b]) {
+                        continue;
+                    }
                     ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[b];
                     for (CM2Model* model : s_bandShadowModels[b]) {
                         model->GatherModelBatchesShadowMap(buffers.m_untextured, buffers.m_textured);
@@ -708,9 +736,28 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
     ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[band];
 
     if (!buffers.m_groupCount && !buffers.m_untextured.m_count && !buffers.m_textured.m_count) {
+#ifdef WOWDECOMP_ARCH_64
+        if (data.m_queryFlags[band] == 3) {
+            if (s_intDynShadowClean && s_intDynShadowTarget == target && s_intDynShadowDepth == colorTarget && s_intDynShadowSize == CShadowCache::s_shadowSize) {
+                return 1;
+            }
+            CShadowQuery::Clear(target, colorTarget, data.m_texBounds[band]);
+            s_intDynShadowClean = true;
+            s_intDynShadowTarget = target;
+            s_intDynShadowDepth = colorTarget;
+            s_intDynShadowSize = CShadowCache::s_shadowSize;
+            return 1;
+        }
+#endif
         CShadowQuery::Clear(target, colorTarget, data.m_texBounds[band]);
         return 1;
     }
+
+#ifdef WOWDECOMP_ARCH_64
+    if (data.m_queryFlags[band] == 3) {
+        s_intDynShadowClean = false;
+    }
+#endif
 
     if (colorTarget) {
         GxRenderTargetSet(GxBuffers_Depth, colorTarget, 0);
@@ -873,6 +920,11 @@ void CShadowQuery::GatherShadowCasters(CShadowCacheQueryData& data, int32_t firs
 
         for (int32_t band = firstBand; band <= lastBand; band++) {
             int32_t queryFlags = data.m_queryFlags[band];
+#ifdef WOWDECOMP_ARCH_64
+            if (!queryFlags) {
+                continue;
+            }
+#endif
             uint32_t flags;
 
             if (queryFlags & 0x2) {
@@ -1154,6 +1206,11 @@ void CShadowQuery::QueryMapObjDefs(CShadowCacheQueryData& data, int32_t firstBan
             }
 
             for (int32_t band = firstBand; band <= lastBand; band++) {
+#ifdef WOWDECOMP_ARCH_64
+                if (!data.m_queryFlags[band]) {
+                    continue;
+                }
+#endif
                 if (data.m_extents[band].Intersects(defGroup->m_bbox) && data.m_bandFrustums[band].Cull(defGroup->m_bbox) && (!data.m_useCullFrustum[band] || data.m_cullFrustums[band].CullInv(defGroup->m_bbox) != WorldCull_notOutside)) {
                     ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[band];
 
@@ -1174,6 +1231,11 @@ void CShadowQuery::QueryMapObjDefs(CShadowCacheQueryData& data, int32_t firstBan
                 }
 
                 for (int32_t band = firstBand; band <= lastBand; band++) {
+#ifdef WOWDECOMP_ARCH_64
+                    if (!data.m_queryFlags[band]) {
+                        continue;
+                    }
+#endif
                     if (doodad->m_shadowStamps[band] == CShadowQuery::s_stamp) {
                         continue;
                     }
@@ -1294,6 +1356,11 @@ void CShadowQuery::QueryTerrain(CShadowCacheQueryData& data, int32_t firstBand, 
                 uint32_t doodadFlag = model->GetBillboardBoneCount();
 
                 for (int32_t band = firstBand; band <= lastBand; band++) {
+#ifdef WOWDECOMP_ARCH_64
+                    if (!data.m_queryFlags[band]) {
+                        continue;
+                    }
+#endif
                     if (doodad->m_shadowStamps[band] == CShadowQuery::s_stamp) {
                         continue;
                     }

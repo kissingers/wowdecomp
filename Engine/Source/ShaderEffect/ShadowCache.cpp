@@ -100,6 +100,13 @@ CShadowBand CShadowCache::s_extShadowBands[3];
 // STATIC: 0x00D43348
 C4Vector CShadowCache::s_shadowMatrices[12];
 
+#ifdef WOWDECOMP_ARCH_64
+static uint8_t s_vhBandValid[3] = { 0, 0, 0 };
+static C3Vector s_vhBandLastSunDir[3] = {};
+static CFrustum s_vhBandLastFrustum[3];
+static float s_vhBandLastRect[3][4] = {};
+#endif
+
 static void ShadowCacheTextureCallback(EGxTexCommand command, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevel, void* userArg, uint32_t& texelStrideInBytes, const void*& texels) {
 }
 
@@ -300,6 +307,9 @@ void CShadowCache::Destroy() {
     }
 
     g_theGxDevicePtr->RemoveTextureRecreationCallback(CShadowCache::NotifyTexturesRecreate);
+#ifdef WOWDECOMP_ARCH_64
+    s_vhBandValid[0] = s_vhBandValid[1] = s_vhBandValid[2] = 0;
+#endif
 }
 
 // VERIFY: ac294af0 manual
@@ -560,7 +570,6 @@ void CShadowCache::GatherBands(CShadowCacheQueryData& data, const C3Vector& pos,
             data.m_textureIndex[i] = 0;
             data.m_active[i] = 0;
             data.m_radius[i] = band.m_radius;
-            band.m_pos = pos;
 
             float cell;
 
@@ -573,11 +582,12 @@ void CShadowCache::GatherBands(CShadowCacheQueryData& data, const C3Vector& pos,
             }
 
             float invCell = 1.0f / cell;
-            band.m_pos.x = floor(invCell * band.m_pos.x) * cell;
-            band.m_pos.y = floor(band.m_pos.y * invCell) * cell;
-            band.m_pos.z = floor(band.m_pos.z * invCell) * cell;
+            C3Vector snappedPos = pos;
+            snappedPos.x = floor(invCell * snappedPos.x) * cell;
+            snappedPos.y = floor(snappedPos.y * invCell) * cell;
+            snappedPos.z = floor(snappedPos.z * invCell) * cell;
 
-            data.m_pos[i] = band.m_pos;
+            data.m_pos[i] = snappedPos;
 
             data.m_bounds[i][0] = -data.m_radius[i];
             data.m_bounds[i][1] = data.m_radius[i];
@@ -589,6 +599,60 @@ void CShadowCache::GatherBands(CShadowCacheQueryData& data, const C3Vector& pos,
             data.m_texBounds[i][2] = 0.0f;
             data.m_texBounds[i][3] = 1.0f;
 
+            data.m_queryFlags[i] = 13;
+
+#ifdef WOWDECOMP_ARCH_64
+            if (i >= 1) {
+                CShadowCache::s_frustumCallback(data.m_frustums[i], data.m_matrices[i], band.m_dir, data, i);
+
+                const bool valid = s_vhBandValid[i] != 0;
+                const bool samePos = (snappedPos.x == band.m_lastPos.x && snappedPos.y == band.m_lastPos.y && snappedPos.z == band.m_lastPos.z);
+                const float sunDot = CShadowCache::s_sunDir.x * s_vhBandLastSunDir[i].x + CShadowCache::s_sunDir.y * s_vhBandLastSunDir[i].y + CShadowCache::s_sunDir.z * s_vhBandLastSunDir[i].z;
+                const bool sameSun = sunDot >= 0.99999f;
+                const float* curR = data.m_cullRects[i];
+                const float* oldR = s_vhBandLastRect[i];
+                const bool rectContained = (curR[0] >= oldR[0] && curR[1] >= oldR[1] && curR[2] <= oldR[2] && curR[3] <= oldR[3]);
+                const bool periodicRefresh = (i == 1) ? ((frame & 3) == 1) : ((frame & 7) == 3);
+                const bool shouldRedraw = !valid || !samePos || !sameSun || !rectContained || periodicRefresh;
+
+                if (!shouldRedraw) {
+                    data.m_queryFlags[i] = 0;
+                    data.m_active[i] = 0;
+                    frustum = s_vhBandLastFrustum[i];
+                    useCullFrustum = 1;
+                    continue;
+                }
+
+                data.m_active[i] = 1;
+                CShadowCache::s_frustumCallback(data.m_frustums[i], data.m_matrices[i], band.m_dir, data, i);
+                data.m_frustums[i].Extents(data.m_extents[i]);
+
+                data.m_useCullFrustum[i] = useCullFrustum;
+
+                if (useCullFrustum) {
+                    data.m_cullFrustums[i] = frustum;
+                }
+
+                frustum = data.m_frustums[i];
+                frustum.InvertPlanes();
+
+                s_vhBandLastFrustum[i] = frustum;
+                s_vhBandLastSunDir[i] = CShadowCache::s_sunDir;
+                s_vhBandLastRect[i][0] = data.m_cullRects[i][0];
+                s_vhBandLastRect[i][1] = data.m_cullRects[i][1];
+                s_vhBandLastRect[i][2] = data.m_cullRects[i][2];
+                s_vhBandLastRect[i][3] = data.m_cullRects[i][3];
+                s_vhBandValid[i] = 1;
+
+                band.m_pos = snappedPos;
+                band.m_lastPos = snappedPos;
+                data.m_lastBand = i;
+                useCullFrustum = 1;
+                continue;
+            }
+#endif
+
+            band.m_pos = snappedPos;
             CShadowCache::s_frustumCallback(data.m_frustums[i], data.m_matrices[i], band.m_dir, data, i);
             data.m_frustums[i].Extents(data.m_extents[i]);
 
@@ -598,7 +662,6 @@ void CShadowCache::GatherBands(CShadowCacheQueryData& data, const C3Vector& pos,
                 data.m_cullFrustums[i] = frustum;
             }
 
-            data.m_queryFlags[i] = 13;
             frustum = data.m_frustums[i];
             frustum.InvertPlanes();
 
@@ -834,6 +897,9 @@ void CShadowCache::ClearBandTextures() {
         band.m_current = 0;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    s_vhBandValid[0] = s_vhBandValid[1] = s_vhBandValid[2] = 0;
+#endif
     CShadowCache::s_needsRebuild = 0;
 }
 
