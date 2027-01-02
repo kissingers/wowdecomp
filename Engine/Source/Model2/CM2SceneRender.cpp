@@ -1,5 +1,7 @@
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 #ifdef WOWDECOMP_ARCH_64
 #include <xmmintrin.h>
 #endif
@@ -253,8 +255,25 @@ void CM2SceneRender::SetupLighting() {
     uint32_t shadow = this->m_curElement->m_shadowValue;
 
     this->m_curLocalLighting = localLighting;
-    const bool stateDirty = (this->m_prevLighting != this->m_curLighting) || (this->m_prevType == 5) || (this->m_prevType == -1);
-    if (stateDirty || this->m_prevLocalLighting != localLighting) {
+    const bool prevValid = this->m_prevLighting && this->m_curLighting && this->m_prevType != 5 && this->m_prevType != -1;
+    bool sameLighting = prevValid && (this->m_prevLighting == this->m_curLighting) && (this->m_prevLocalLighting == localLighting);
+
+    if (!sameLighting && prevValid && CShaderEffect::s_enableShaders && this->m_prevLocalLighting == localLighting) {
+        const CM2Lighting* a = this->m_prevLighting;
+        const CM2Lighting* b = this->m_curLighting;
+
+        if (!localLighting && a->m_lightCount == b->m_lightCount) {
+            sameLighting = true;
+        } else if (localLighting && a->m_lightCount == 0 && b->m_lightCount == 0 &&
+                   a->m_sunDir.x == b->m_sunDir.x && a->m_sunDir.y == b->m_sunDir.y && a->m_sunDir.z == b->m_sunDir.z &&
+                   a->m_sunAmbient.x == b->m_sunAmbient.x && a->m_sunAmbient.y == b->m_sunAmbient.y && a->m_sunAmbient.z == b->m_sunAmbient.z &&
+                   a->m_sunDiffuse.x == b->m_sunDiffuse.x && a->m_sunDiffuse.y == b->m_sunDiffuse.y && a->m_sunDiffuse.z == b->m_sunDiffuse.z &&
+                   ((a->m_flags ^ b->m_flags) & 8) == 0) {
+            sameLighting = true;
+        }
+    }
+
+    if (!sameLighting) {
         CShaderEffect::SetLocalLighting(this->m_curLighting, localLighting, nullptr);
     }
     CShaderEffect::s_shadowValue = shadow;
@@ -269,7 +288,16 @@ void CM2SceneRender::SetupLighting() {
 
     this->m_curFogMode = fogMode;
 
-    if (stateDirty || this->m_prevFogMode != fogMode) {
+    bool sameFog = prevValid && (this->m_prevFogMode == fogMode);
+
+    if (sameFog && fogMode != 0) {
+        const CM2Lighting* a = this->m_prevLighting;
+        const CM2Lighting* b = this->m_curLighting;
+        sameFog = (a->m_fogStart == b->m_fogStart && a->m_fogEnd == b->m_fogEnd && a->m_fogDensity == b->m_fogDensity &&
+                   (fogMode != 1 || (a->m_fogColor.x == b->m_fogColor.x && a->m_fogColor.y == b->m_fogColor.y && a->m_fogColor.z == b->m_fogColor.z)));
+    }
+
+    if (!sameFog) {
         if (fogMode) {
             uint32_t color = 0;
 
@@ -933,8 +961,13 @@ uint32_t CM2SceneRender::DrawBatchedParticle(uint32_t index, M2Element* elements
     C44Matrix view = viewStack.m_mtx[viewStack.m_level];
     this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
 
-    CGxBuf* buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, vertexSize, vertices);
-    uint8_t* data = reinterpret_cast<uint8_t*>(g_theGxDevicePtr->BufLock(buf));
+    static std::vector<uint8_t> s_batchedParticleStaging;
+    const size_t stagingBytes = static_cast<size_t>(vertices) * vertexSize;
+    if (s_batchedParticleStaging.size() < stagingBytes) {
+        s_batchedParticleStaging.resize(stagingBytes);
+    }
+
+    uint8_t* data = s_batchedParticleStaging.data();
     uint32_t renderedVertices = 0;
     uint32_t renderedIndices = 0;
 
@@ -946,10 +979,12 @@ uint32_t CM2SceneRender::DrawBatchedParticle(uint32_t index, M2Element* elements
         renderedIndices += emitter->m_renderedParticles * emitter->m_indicesPerParticle;
     }
 
-    g_theGxDevicePtr->BufUnlock(buf, 0);
-    buf->m_hasData = 1;
-
     if (renderedVertices && renderedIndices) {
+        CGxBuf* buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, vertexSize, renderedVertices);
+        void* vbData = g_theGxDevicePtr->BufLock(buf);
+        memcpy(vbData, s_batchedParticleStaging.data(), static_cast<size_t>(renderedVertices) * vertexSize);
+        g_theGxDevicePtr->BufUnlock(buf, 0);
+        buf->m_hasData = 1;
         this->RenderBatchedParticle(emitter, buf, format, renderedVertices, renderedIndices);
     }
 

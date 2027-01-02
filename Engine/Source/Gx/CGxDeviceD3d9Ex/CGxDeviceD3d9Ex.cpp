@@ -2717,6 +2717,8 @@ void CGxDeviceD3d9Ex::IReleaseD3dResources(int32_t freeTextures) {
         this->m_defDepthSurface->Release();
         this->m_defDepthSurface = nullptr;
     }
+    this->m_d3dCurrentColorSurface = nullptr;
+    this->m_d3dCurrentDepthSurface = nullptr;
 
     if (this->m_defDepthStencilSurface) {
         this->m_defDepthStencilSurface->Release();
@@ -3211,6 +3213,8 @@ void CGxDeviceD3d9Ex::IStateSetD3DDefaults() {
     this->m_d3dDevice->SetIndices(nullptr);
     this->m_d3dCurrentVertexDecl = nullptr;
     this->m_d3dCurrentIndexBuf = nullptr;
+    this->m_d3dCurrentColorSurface = nullptr;
+    this->m_d3dCurrentDepthSurface = nullptr;
 
     for (uint32_t i = 0; i < 8; i++) {
         this->m_d3dVertexStreamBuf[i] = nullptr;
@@ -3517,7 +3521,10 @@ void CGxDeviceD3d9Ex::DeviceRestoreDepthSurface() {
         return;
     }
 
-    this->m_d3dDevice->SetDepthStencilSurface(s_savedDepthSurface);
+    if (this->m_d3dCurrentDepthSurface != s_savedDepthSurface) {
+        this->m_d3dDevice->SetDepthStencilSurface(s_savedDepthSurface);
+        this->m_d3dCurrentDepthSurface = s_savedDepthSurface;
+    }
 }
 
 // VERIFY: 84dfbd5f manual
@@ -3628,8 +3635,14 @@ void CGxDeviceD3d9Ex::DeviceSetRenderTarget(EGxBuffer buffer, CGxTex* texture, u
         depthSurface = static_cast<LPDIRECT3DSURFACE9>(this->m_textureTarget[GxBuffers_Depth].m_apiSpecific);
     }
 
-    this->m_d3dDevice->SetRenderTarget(0, colorSurface);
-    this->m_d3dDevice->SetDepthStencilSurface(depthSurface);
+    if (this->m_d3dCurrentColorSurface != colorSurface) {
+        this->m_d3dDevice->SetRenderTarget(0, colorSurface);
+        this->m_d3dCurrentColorSurface = colorSurface;
+    }
+    if (this->m_d3dCurrentDepthSurface != depthSurface) {
+        this->m_d3dDevice->SetDepthStencilSurface(depthSurface);
+        this->m_d3dCurrentDepthSurface = depthSurface;
+    }
 
     GxXformSetViewport(this->m_viewport.m_x.m_l, this->m_viewport.m_x.m_h, this->m_viewport.m_y.m_l, this->m_viewport.m_y.m_h, this->m_viewport.m_z.m_l, this->m_viewport.m_z.m_h);
 
@@ -3648,7 +3661,11 @@ void CGxDeviceD3d9Ex::DeviceResolveDepthBuffer(CGxTex* texture) {
         this->ITexCreate(texture);
     }
 
-    this->m_d3dDevice->SetDepthStencilSurface(static_cast<LPDIRECT3DSURFACE9>(texture->m_apiSpecificData));
+    LPDIRECT3DSURFACE9 depthSurf = static_cast<LPDIRECT3DSURFACE9>(texture->m_apiSpecificData);
+    if (this->m_d3dCurrentDepthSurface != depthSurf) {
+        this->m_d3dDevice->SetDepthStencilSurface(depthSurf);
+        this->m_d3dCurrentDepthSurface = depthSurf;
+    }
 }
 
 // VERIFY: f0575c02 manual
@@ -4041,6 +4058,8 @@ CGxDeviceD3d9Ex::CGxDeviceD3d9Ex() : m_desktopDisplayMode() {
 #endif
     this->m_defColorSurface = nullptr;
     this->m_defDepthSurface = nullptr;
+    this->m_d3dCurrentColorSurface = nullptr;
+    this->m_d3dCurrentDepthSurface = nullptr;
     this->m_surface3B44 = nullptr;
     this->m_eventQuery = nullptr;
     this->m_hwCursorDirty = 1;

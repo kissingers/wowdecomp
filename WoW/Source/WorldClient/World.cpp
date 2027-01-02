@@ -3632,16 +3632,15 @@ void CWorldScene::RenderDetailDoodads() {
         CMapChunk* chunk = inst->m_chunk;
         inst->m_age = 0;
 
-        CM2Lighting lighting(chunk->m_sphere);
-        World::s_m2Scene->SelectLights(&lighting);
-        chunk->SelectLights(&lighting);
-
         world = C44Matrix();
         world.Translate(chunk->m_topLeftCoords - CWorldScene::s_activeWorldView);
 
         if (shaders) {
             CDetailDoodad::SetupVertexShader(world, 0);
         } else {
+            CM2Lighting lighting(chunk->m_sphere);
+            World::s_m2Scene->SelectLights(&lighting);
+            chunk->SelectLights(&lighting);
             lighting.SetupGxLights(&CWorldScene::s_activeWorldView);
             lighting.SetupGxFog();
 

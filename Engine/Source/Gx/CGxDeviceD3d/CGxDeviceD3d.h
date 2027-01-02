@@ -241,6 +241,8 @@ class CGxDeviceD3d : public CGxDevice {
     /* 3B58 */ CGxTex* m_texture3B58;
     /* 3B5C */ LPDIRECT3DVERTEXDECLARATION9 m_d3dCurrentVertexDecl;
     /* 3B60 */ LPDIRECT3DINDEXBUFFER9 m_d3dCurrentIndexBuf;
+    LPDIRECT3DSURFACE9 m_d3dCurrentColorSurface;
+    LPDIRECT3DSURFACE9 m_d3dCurrentDepthSurface;
     /* 3B64 */ LPDIRECT3DVERTEXBUFFER9 m_d3dVertexStreamBuf [8];
     /* 3B84 */ uint32_t m_d3dVertexStreamOfs [8];
     /* 3BA4 */ uint32_t m_d3dVertexStreamStride [8];

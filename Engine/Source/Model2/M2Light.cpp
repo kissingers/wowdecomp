@@ -286,6 +286,32 @@ void CM2Lighting::CameraSpace() {
     this->m_flags |= 1;
 }
 
+#ifdef WOWDECOMP_ARCH_64
+void CM2Lighting::CameraSpaceReadOnly() {
+    if (this->m_flags & 1) {
+        return;
+    }
+
+    if (this->m_scene && (this->m_flags & 0x60) == 0x60) {
+        float d = -this->m_liquidPlane.d;
+        C3Vector point(d * this->m_liquidPlane.n.x, this->m_liquidPlane.n.y * d, d * this->m_liquidPlane.n.z);
+
+        const C44Matrix& view = this->m_scene->m_view;
+        C3Vector normal;
+        normal.x = view.c0 * this->m_liquidPlane.n.z + view.b0 * this->m_liquidPlane.n.y + this->m_liquidPlane.n.x * view.a0;
+        normal.y = view.a1 * this->m_liquidPlane.n.x + view.c1 * this->m_liquidPlane.n.z + view.b1 * this->m_liquidPlane.n.y;
+        normal.z = view.a2 * this->m_liquidPlane.n.x + view.c2 * this->m_liquidPlane.n.z + view.b2 * this->m_liquidPlane.n.y;
+        this->m_liquidPlane.n = normal;
+        this->m_liquidPlane.n.NormalizeSafe();
+
+        C3Vector viewPoint = point * this->m_scene->m_view;
+        this->m_liquidPlane.d = -(viewPoint.z * this->m_liquidPlane.n.z + viewPoint.y * this->m_liquidPlane.n.y + this->m_liquidPlane.n.x * viewPoint.x);
+    }
+
+    this->m_flags |= 1;
+}
+#endif
+
 // VERIFY: 0203843d manual
 // OFFSET: 0x00835280
 void CM2Lighting::SetupSunlight() {

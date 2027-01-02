@@ -5,6 +5,7 @@
 #include <cstring>
 #include <new>
 #include <typeinfo>
+#include <vector>
 #include "Engine/Source/Services/ParticleSystem2.h"
 #include "Engine/Source/Base/Handle.h"
 #include "Engine/Source/Gx/CGxBuf.h"
@@ -1596,7 +1597,7 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
             float inv = 0.0f;
 
             if (flatSq > 0.00000023841858f) {
-                inv = 1.0f / sqrt(flatSq);
+                inv = 1.0f / sqrtf(flatSq);
             }
 
             float axisX = flat.x * inv;
@@ -1604,7 +1605,7 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
             C2Vector size = scale;
 
             if (0.00000023841858f < inv) {
-                size.x = 1.0f / sqrt(directionSq) / inv * scale.x;
+                size.x = 1.0f / sqrtf(directionSq) / inv * scale.x;
             }
 
             for (uint32_t i = 0; i < 4; i++) {
@@ -1644,8 +1645,8 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
             }
 
             if (flags & 0x4000) {
+                const C33Matrix rotation = C33Matrix::Rotation(angle, this->m_billboardAxis, true);
                 for (uint32_t i = 0; i < 4; i++) {
-                    C33Matrix rotation = C33Matrix::Rotation(angle, this->m_billboardAxis, true);
                     float offsetX = s_cornerOffsets[i][0] * scale.x;
                     float offsetY = s_cornerOffsets[i][1] * scale.y;
                     float billboardX = s_billboardXform.b0 * offsetY + offsetX * s_billboardXform.a0;
@@ -1658,8 +1659,8 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
                     AddVertex(this->m_worldBounds, vertex, position, color, texCoord);
                 }
             } else {
-                float sinAngle = sin(angle);
-                float cosAngle = cos(angle);
+                float sinAngle = sinf(angle);
+                float cosAngle = cosf(angle);
                 float cosX = cosAngle * scale.x;
                 float cosY = cosAngle * scale.y;
                 float sinX = scale.x * sinAngle;
@@ -1724,7 +1725,7 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
         return 1;
     }
 
-    float inv = 1.0f / sqrt(flatSq);
+    float inv = 1.0f / sqrtf(flatSq);
     float perpX = flat.x * (scale.x * inv);
     float perpY = flat.y * (inv * scale.y);
     C3Vector end(tail.x + center.x, tail.y + center.y, tail.z + center.z);
@@ -2366,10 +2367,16 @@ void CParticleEmitter2::RenderParticles(const C44Matrix* frameOfReference, void*
     }
 
     EGxVertexBufferFormat format = (this->m_params.m_materialFlags & 0x1) ? GxVBF_PNCT : GxVBF_PCT;
+    const uint32_t vertexSize = GxVertexSize(format);
+    const bool useStaging = (buffer == nullptr);
+    static std::vector<uint8_t> s_singleParticleStaging;
 
-    if (!buffer) {
-        buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, GxVertexSize(format), count * this->m_vertsPerParticle);
-        buffer = g_theGxDevicePtr->BufLock(buf);
+    if (useStaging) {
+        const size_t bytesNeeded = static_cast<size_t>(count) * this->m_vertsPerParticle * vertexSize;
+        if (s_singleParticleStaging.size() < bytesNeeded) {
+            s_singleParticleStaging.resize(bytesNeeded);
+        }
+        buffer = s_singleParticleStaging.data();
     }
 
     ParticleVertex vertex;
@@ -2377,14 +2384,15 @@ void CParticleEmitter2::RenderParticles(const C44Matrix* frameOfReference, void*
     this->FillOutParticleVertex(buffer, format, &vertex);
     this->BuildParticleVertices(vertex, count, view.AffineInverse());
 
-    if (buf) {
+    if (useStaging && this->m_renderedParticles) {
+        buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, vertexSize, vertex.m_count);
+        void* vbData = g_theGxDevicePtr->BufLock(buf);
+        memcpy(vbData, s_singleParticleStaging.data(), static_cast<size_t>(vertex.m_count) * vertexSize);
         g_theGxDevicePtr->BufUnlock(buf, 0);
         buf->m_hasData = 1;
 
-        if (this->m_renderedParticles) {
-            CParticleEmitter2::RenderParticleVertices(buf, format, vertex.m_count, this->m_renderedParticles * this->m_indicesPerParticle);
-            g_theGxDevicePtr->XformSetView(view);
-        }
+        CParticleEmitter2::RenderParticleVertices(buf, format, vertex.m_count, this->m_renderedParticles * this->m_indicesPerParticle);
+        g_theGxDevicePtr->XformSetView(view);
     }
 }
 

@@ -212,6 +212,135 @@ static void CullBandShadowCasters(CShadowCacheQueryData& data, int32_t band, std
         }
     }
 }
+
+static void CullBandShadowCastersFrustum(CShadowCacheQueryData& data, int32_t band, std::vector<CM2Model*>& outModels) {
+    outModels.clear();
+
+    CAaBox& extents = data.m_extents[band];
+    CFrustum& bandFrustum = data.m_bandFrustums[band];
+    const int32_t useCullFrustum = data.m_useCullFrustum[band];
+    CFrustum& cullFrustum = data.m_cullFrustums[band];
+    const int32_t queryFlags = data.m_queryFlags[band];
+    const uint8_t stamp = CShadowQuery::s_stamp;
+    ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[band];
+
+    // 1. WMO defs + groups + attached doodads (exact single-band equivalent of QueryMapObjDefs)
+    for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.Next(def)) {
+        if (def->m_flags & 0x20) {
+            continue;
+        }
+
+        if (!(extents.t.x >= def->m_bbox.b.x && extents.t.y >= def->m_bbox.b.y && extents.t.z >= def->m_bbox.b.z &&
+              extents.b.x <= def->m_bbox.t.x && extents.b.y <= def->m_bbox.t.y && extents.b.z <= def->m_bbox.t.z)) {
+            continue;
+        }
+
+        if (!bandFrustum.Cull(def->m_bbox)) {
+            continue;
+        }
+
+        uint32_t groupCount = def->m_defGroups.m_count == 0xFFFFFFFF ? def->m_defGroups.m_dynamic.m_count : def->m_defGroups.m_count;
+
+        for (uint32_t i = 0; i < groupCount; i++) {
+            CMapObjDefGroup* defGroup = def->m_defGroups[i];
+            CMapObjGroup* group = def->m_owner->GetGroup(i, 0);
+
+            if (!group || !(group->m_flags & 0x48)) {
+                continue;
+            }
+
+            if (!extents.Intersects(defGroup->m_bbox) || !bandFrustum.Cull(defGroup->m_bbox)) {
+                continue;
+            }
+
+            if (!useCullFrustum || cullFrustum.CullInv(defGroup->m_bbox) != WorldCull_notOutside) {
+                if (buffers.m_groupCount < 0x800) {
+                    static_cast<C44Matrix**>(buffers.m_groupData)[buffers.m_groupCount] = &def->m_mat;
+                    static_cast<CMapObjGroup**>(buffers.m_groups)[buffers.m_groupCount++] = group;
+                }
+            }
+
+            for (CMapBaseObjLink* link = defGroup->m_doodadDefLinkList.Head(); link; link = defGroup->m_doodadDefLinkList.Next(link)) {
+                CMapDoodadDef* doodad = static_cast<CMapDoodadDef*>(link->m_owner);
+
+                if (!doodad->m_model || !(doodad->m_flags & 0x80)) {
+                    continue;
+                }
+
+                if (doodad->m_shadowStamps[band] == stamp) {
+                    continue;
+                }
+
+                doodad->m_shadowStamps[band] = stamp;
+
+                if (!CWorldScene::IsBeyondFadeDistance(doodad->m_sphere.c, doodad->m_fadeLevel) &&
+                    extents.Intersects(doodad->m_bbox) && bandFrustum.Cull(doodad->m_bbox) &&
+                    (!useCullFrustum || cullFrustum.CullInv(doodad->m_bbox) != WorldCull_notOutside)) {
+                    outModels.push_back(doodad->m_model);
+                }
+            }
+        }
+    }
+
+    // 2. Terrain chunk doodads (per-band rect; CWorldOcclusion::QueryVolumes is read-only after CreateOcclusionVolumes)
+    CiRect rect = { 0, 0, 0, 0 };
+    GetChunkRect(extents, rect);
+
+    for (int32_t row = rect.minY; row <= rect.maxY; row++) {
+        for (int32_t col = rect.minX; col <= rect.maxX; col++) {
+            CMapArea* area = CMap::m_areaTable[(((row >> 4) & 0x3F) << 6) + ((col >> 4) & 0x3F)];
+
+            if (!area || area->m_asyncObject) {
+                continue;
+            }
+
+            CMapChunk* chunk = area->m_mapChunks[(col & 0xF) + 16 * (row & 0xF)];
+
+            if (!chunk) {
+                continue;
+            }
+
+            if (!(extents.t.x >= chunk->m_bbox.b.x && extents.t.y >= chunk->m_bbox.b.y && extents.t.z >= chunk->m_bbox.b.z &&
+                  extents.b.x <= chunk->m_bbox.t.x && extents.b.y <= chunk->m_bbox.t.y && extents.b.z <= chunk->m_bbox.t.z)) {
+                continue;
+            }
+
+            if (!bandFrustum.Cull(chunk->m_bbox) || CWorldOcclusion::QueryVolumes(&chunk->m_sphere)) {
+                continue;
+            }
+
+            for (CMapBaseObjLink* link = chunk->m_doodadDefLinkList.Head(); link; link = chunk->m_doodadDefLinkList.Next(link)) {
+                CMapDoodadDef* doodad = static_cast<CMapDoodadDef*>(link->m_owner);
+                CM2Model* model = doodad->m_model;
+
+                if (!model || !(doodad->m_flags & 0x80)) {
+                    continue;
+                }
+
+                if (doodad->m_shadowStamps[band] == stamp) {
+                    continue;
+                }
+
+                doodad->m_shadowStamps[band] = stamp;
+
+                if (CWorldScene::IsBeyondFadeDistance(doodad->m_sphere.c, doodad->m_fadeLevel)) {
+                    continue;
+                }
+
+                uint32_t doodadFlag = model->GetBillboardBoneCount();
+
+                if (!(doodadFlag ? (queryFlags & 0x4) : (queryFlags & 0x8))) {
+                    continue;
+                }
+
+                if (extents.Intersects(doodad->m_bbox) && bandFrustum.Cull(doodad->m_bbox) &&
+                    (!useCullFrustum || cullFrustum.CullInv(doodad->m_bbox) != WorldCull_notOutside)) {
+                    outModels.push_back(model);
+                }
+            }
+        }
+    }
+}
 #endif
 
 // VERIFY: a0192ad6 auto
@@ -475,8 +604,30 @@ int32_t CShadowQuery::QueryCallback(CShadowCacheQueryData& data, uint32_t frame)
             center.y = center.y * 0.25f;
             center.z = center.z * 0.25f;
             CWorldScene::CreateOcclusionVolumes(&center, frustum.corners, 1);
+#ifdef WOWDECOMP_ARCH_64
+            if (data.m_lastBand > 0 && RenderJobSystem::GetWorkerCount() > 0) {
+                const uint32_t bandCount = static_cast<uint32_t>(data.m_lastBand + 1);
+
+                RenderJobSystem::ParallelFor(bandCount, 1, [&data](uint32_t begin, uint32_t end, uint32_t) {
+                    for (uint32_t b = begin; b < end; b++) {
+                        CullBandShadowCastersFrustum(data, static_cast<int32_t>(b), s_bandShadowModels[b]);
+                    }
+                });
+
+                for (uint32_t b = 0; b < bandCount; b++) {
+                    ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[b];
+                    for (CM2Model* model : s_bandShadowModels[b]) {
+                        model->GatherModelBatchesShadowMap(buffers.m_untextured, buffers.m_textured);
+                    }
+                }
+            } else {
+                CShadowQuery::QueryMapObjDefs(data, 0, data.m_lastBand);
+                CShadowQuery::QueryTerrain(data, 0, data.m_lastBand);
+            }
+#else
             CShadowQuery::QueryMapObjDefs(data, 0, data.m_lastBand);
             CShadowQuery::QueryTerrain(data, 0, data.m_lastBand);
+#endif
         }
     } else {
 #ifdef WOWDECOMP_ARCH_64

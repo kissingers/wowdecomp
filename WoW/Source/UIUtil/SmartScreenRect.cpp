@@ -10,6 +10,7 @@
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/CRect.h"
 #include <cmath>
+#include <cstring>
 
 enum SCREENRECT_CLAMP_FLAGS : uint32_t {
     SRECTCLAMP_NONE = 0,
@@ -309,6 +310,57 @@ static BFSNODE* SmartScreenRectAllocNode() {
     return node;
 }
 
+static constexpr TEST_DIRECTION s_oppositeDirection[NUM_TESTDIRECTIONS] = {
+    TEST_DOWN,
+    TEST_RIGHT,
+    TEST_LEFT,
+    TEST_UP,
+};
+
+static uint64_t PackRectPos(const CRect& rect) {
+    uint32_t x = 0;
+    uint32_t y = 0;
+    const float fx = rect.minX == 0.0f ? 0.0f : rect.minX;
+    const float fy = rect.minY == 0.0f ? 0.0f : rect.minY;
+    memcpy(&x, &fx, sizeof(x));
+    memcpy(&y, &fy, sizeof(y));
+    return (static_cast<uint64_t>(x) << 32) | y;
+}
+
+static constexpr uint32_t kVisitedSize = 1024;
+static constexpr uint32_t kVisitedMask = kVisitedSize - 1;
+static uint64_t s_visitedKeys[kVisitedSize];
+static uint32_t s_visitedStamps[kVisitedSize];
+static uint32_t s_visitStamp = 0;
+
+static void VisitedReset() {
+    if (++s_visitStamp == 0) {
+        memset(s_visitedStamps, 0, sizeof(s_visitedStamps));
+        s_visitStamp = 1;
+    }
+}
+
+static bool VisitedInsert(uint64_t key) {
+    const uint64_t h = key * 0x9E3779B97F4A7C15ull;
+    const uint32_t idx = static_cast<uint32_t>(h >> 54) & kVisitedMask;
+
+    for (uint32_t probe = 0; probe < 16; ++probe) {
+        const uint32_t slot = (idx + probe) & kVisitedMask;
+
+        if (s_visitedStamps[slot] != s_visitStamp) {
+            s_visitedStamps[slot] = s_visitStamp;
+            s_visitedKeys[slot] = key;
+            return true;
+        }
+
+        if (s_visitedKeys[slot] == key) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // VERIFY: a1ae77d0 manual
 // OFFSET: 0x00615980
 static CRect SmartScreenRectFindFreeRect(SCREENRECTGRIDS grid, const CRect& rect) {
@@ -331,6 +383,9 @@ static CRect SmartScreenRectFindFreeRect(SCREENRECTGRIDS grid, const CRect& rect
         start = (flags >> 3) & 1;
     }
 
+    VisitedReset();
+    VisitedInsert(PackRectPos(result));
+
     BFSNODE* root = SmartScreenRectAllocNode();
     root->m_rect = result;
 
@@ -343,18 +398,15 @@ static CRect SmartScreenRectFindFreeRect(SCREENRECTGRIDS grid, const CRect& rect
             break;
         }
 
+        if (SmartScreenRectClampToScreen(nullptr, node->m_rect, 1)) {
+            s_freeNodes.LinkToTail(node);
+            continue;
+        }
+
         for (uint32_t i = 0; i < NUM_TESTDIRECTIONS; i++) {
-            if (node->m_direction != TEST_INVALID && node->m_direction == s_searchDirections[start][i]) {
-                continue;
-            }
-
-            if (SmartScreenRectClampToScreen(nullptr, node->m_rect, 1)) {
-                continue;
-            }
-
             int32_t direction = s_searchDirections[start][i];
 
-            if (direction == TEST_INVALID) {
+            if (direction == TEST_INVALID || (node->m_direction != TEST_INVALID && node->m_direction == direction)) {
                 continue;
             }
 
@@ -366,9 +418,14 @@ static CRect SmartScreenRectFindFreeRect(SCREENRECTGRIDS grid, const CRect& rect
                 return result;
             }
 
+            if (!VisitedInsert(PackRectPos(moved))) {
+                continue;
+            }
+
             BFSNODE* child = SmartScreenRectAllocNode();
             s_searchQueue.LinkToTail(child);
             child->m_rect = moved;
+            child->m_direction = s_oppositeDirection[direction];
         }
 
         s_freeNodes.LinkToTail(node);

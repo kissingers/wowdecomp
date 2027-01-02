@@ -858,10 +858,19 @@ FMOD_RESULT FMOD_OS_Library_Free(FMOD_OS_LIBRARY *handle)
 */
 FMOD_RESULT FMOD_OS_CheckDriverList(bool *devicelistchanged)
 {
-    static int  lastNumDrivers  = -1;
-    int         numDrivers      = -1;
-    
-    numDrivers  = waveOutGetNumDevs();
+    static int       lastNumDrivers = -1;
+    static ULONGLONG lastCheckMs    = 0;
+    const ULONGLONG  nowMs          = GetTickCount64();
+
+    if (lastNumDrivers != -1 && (nowMs - lastCheckMs) < 1000)
+    {
+        *devicelistchanged = false;
+        return FMOD_OK;
+    }
+
+    lastCheckMs = nowMs;
+
+    int numDrivers = waveOutGetNumDevs();
     numDrivers += waveInGetNumDevs();
 
     *devicelistchanged = (numDrivers != lastNumDrivers && lastNumDrivers != -1);

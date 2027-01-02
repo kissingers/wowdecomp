@@ -73,6 +73,9 @@ class CM2Lighting {
     void AddDiffuse(const C3Vector& color, const C3Vector& dir);
     void AddLight(CM2Light* light);
     void CameraSpace();
+#ifdef WOWDECOMP_ARCH_64
+    void CameraSpaceReadOnly();
+#endif
     int32_t GetPointLight(uint32_t index, C3Vector& pos, C3Vector& color, C3Vector& attenuation);
     int32_t GetSunLight(C3Vector& dir, C3Vector& ambient, C3Vector& diffuse, C3Vector& specular);
     void Initialize(CM2Scene* scene, const CAaSphere& sphere);

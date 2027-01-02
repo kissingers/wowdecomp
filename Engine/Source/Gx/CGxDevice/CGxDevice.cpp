@@ -62,11 +62,19 @@ static const char** s_shaderTargetNames[GxShTargets_Last] = { CGxDevice::s_verte
 // STATIC: 0x00AD8B7C
 uint32_t CGxDevice::s_alphaRef[12] = { 0, 224, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
 
+#ifdef WOWDECOMP_ARCH_64
+// STATIC: 0x00AD8BAC
+int32_t s_streamVertexPoolSize = 0x1000000;
+
+// STATIC: 0x00AD8BB0
+int32_t s_streamIndexPoolSize = 0x200000;
+#else
 // STATIC: 0x00AD8BAC
 int32_t s_streamVertexPoolSize = 0x2C0000;
 
 // STATIC: 0x00AD8BB0
 int32_t s_streamIndexPoolSize = 0x40000;
+#endif
 
 // STATIC: 0x00AD8BB4
 C3Vector CGxDevice::s_pointScaleAttenuation(1.0f, 0.0f, 0.0f);

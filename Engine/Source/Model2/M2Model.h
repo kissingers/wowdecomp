@@ -379,6 +379,9 @@ class CM2Model {
     void SetPrimaryBoneSequence(uint16_t sequenceIndex, uint16_t boneIndex, M2SequenceFallback fallback, uint32_t time, float speed, int32_t blend);
     void SetSecondaryBoneSequence(uint16_t sequenceIndex, uint16_t boneIndex, M2SequenceFallback fallback, uint32_t time, float speed);
     void SetupLighting();
+#ifdef WOWDECOMP_ARCH_64
+    void SetupLightingReadOnly();
+#endif
     int32_t SetVertices(int32_t optimized, M2SkinSection* section, int32_t texCoord);
     int32_t SetVerticesMultiSample(int32_t optimized, M2SkinSection* section);
     void UnlinkFromCallbackList();

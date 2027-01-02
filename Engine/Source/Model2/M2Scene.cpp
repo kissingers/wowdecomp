@@ -1691,6 +1691,9 @@ void CM2Scene::SortAdditiveParticleElements(uint32_t pass) {
     TSGrowableArray<uint32_t>& list = this->m_passElements[pass];
     uint32_t group = 0;
     int32_t prevAdditive = 0;
+#ifdef WOWDECOMP_ARCH_64
+    uint32_t runStart = 0;
+#endif
 
     for (uint32_t i = 0; i < list.m_count; i++) {
         M2Element* element = &this->m_elements.m_data[list.m_data[i]];
@@ -1717,6 +1720,16 @@ void CM2Scene::SortAdditiveParticleElements(uint32_t pass) {
         int32_t additive = gxBlend == 3 || gxBlend == 10;
 
         if (!additive || !prevAdditive) {
+#ifdef WOWDECOMP_ARCH_64
+            if (prevAdditive && i - runStart > 1) {
+                std::sort(list.m_data + runStart, list.m_data + i, [this](uint32_t a, uint32_t b) {
+                    return CM2Scene::SortAdditiveParticles(a, b, this) < 0;
+                });
+            }
+            if (additive) {
+                runStart = i;
+            }
+#endif
             group++;
         }
 
@@ -1724,7 +1737,15 @@ void CM2Scene::SortAdditiveParticleElements(uint32_t pass) {
         element->m_sortKey = group;
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    if (prevAdditive && list.m_count - runStart > 1) {
+        std::sort(list.m_data + runStart, list.m_data + list.m_count, [this](uint32_t a, uint32_t b) {
+            return CM2Scene::SortAdditiveParticles(a, b, this) < 0;
+        });
+    }
+#else
     M2HeapSort(&CM2Scene::SortAdditiveParticles, list.m_data, list.m_count, this);
+#endif
 }
 
 // VERIFY: 3e6be15c manual
@@ -1924,6 +1945,76 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
 
+#ifdef WOWDECOMP_ARCH_64
+    if (RenderJobSystem::GetWorkerCount() > 0) {
+        static std::vector<CM2Model*> s_parallelLightModels;
+        static std::vector<CM2Model*> s_serialLightModels;
+        s_parallelLightModels.clear();
+        s_serialLightModels.clear();
+
+        while (this->m_animateList) {
+            CM2Model* model = this->m_animateList;
+            this->m_animateList = model->m_animateNext;
+            model->m_animatePrev = nullptr;
+            model->m_animateNext = nullptr;
+
+            if (!model->m_attachParent && !model->m_attachList && !model->m_lightingCallback && model->m_frameStamp == this->m_frameStamp) {
+                s_parallelLightModels.push_back(model);
+            } else {
+                s_serialLightModels.push_back(model);
+            }
+        }
+
+        if (s_parallelLightModels.size() >= 16) {
+            for (CM2Light* light = this->m_lightList; light; light = light->m_lightNext) {
+                light->m_viewPos = light->m_pos * this->m_view;
+            }
+
+            if (this->m_lightGrid) {
+                for (uint32_t g = 0; g < 4096; g++) {
+                    CM2Light* light = this->m_lightGrid[g];
+
+                    while (light) {
+                        CM2Light* next = light->m_lightNext;
+
+                        if (!light->m_scene || light->m_stamp == this->m_frameStamp) {
+                            light->m_viewPos = light->m_pos * this->m_view;
+                        } else {
+                            light->SetVisible(0);
+                        }
+
+                        light = next;
+                    }
+                }
+            }
+
+            const uint32_t lightModelCount = static_cast<uint32_t>(s_parallelLightModels.size());
+            CM2Model* const* lightModels = s_parallelLightModels.data();
+
+            RenderJobSystem::ParallelFor(lightModelCount, 8, [lightModels](uint32_t begin, uint32_t end, uint32_t) {
+                for (uint32_t i = begin; i < end; i++) {
+                    lightModels[i]->SetupLightingReadOnly();
+                }
+            });
+        } else {
+            for (CM2Model* model : s_parallelLightModels) {
+                model->SetupLighting();
+            }
+        }
+
+        for (CM2Model* model : s_serialLightModels) {
+            model->SetupLighting();
+        }
+    } else {
+        while (this->m_animateList) {
+            CM2Model* model = this->m_animateList;
+            this->m_animateList = model->m_animateNext;
+            model->m_animatePrev = nullptr;
+            model->m_animateNext = nullptr;
+            model->SetupLighting();
+        }
+    }
+#else
     while (this->m_animateList) {
         CM2Model* model = this->m_animateList;
         this->m_animateList = model->m_animateNext;
@@ -1931,6 +2022,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         model->m_animateNext = nullptr;
         model->SetupLighting();
     }
+#endif
 
     this->m_doodadElements.m_count = 0;
 

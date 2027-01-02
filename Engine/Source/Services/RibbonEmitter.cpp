@@ -474,11 +474,6 @@ int32_t CRibbonEmitter::Render(const C44Matrix* frameOfReference) {
     world.d2 = world.d2 - this->m_localPos.z;
     g_theGxDevicePtr->XformPushAndSet(GxXform_World, world);
 
-    CGxBuf* vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), this->m_vertices.Count());
-    CGxBuf* indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, sizeof(uint16_t), this->m_indices.Count());
-    GxBufData(vertexBuf, this->m_vertices.m_data, sizeof(CGxVertexPCT) * this->m_vertices.Count(), 0);
-    GxPrimVertexPtr(vertexBuf, GxVBF_PCT);
-
     uint32_t indexCount;
 
     if (this->m_readPos >= this->m_writePos) {
@@ -486,6 +481,11 @@ int32_t CRibbonEmitter::Render(const C44Matrix* frameOfReference) {
     } else {
         indexCount = 2 * (this->m_writePos - this->m_readPos) + 2;
     }
+
+    CGxBuf* vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), this->m_vertices.Count());
+    CGxBuf* indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, sizeof(uint16_t), indexCount);
+    GxBufData(vertexBuf, this->m_vertices.m_data, sizeof(CGxVertexPCT) * this->m_vertices.Count(), 0);
+    GxPrimVertexPtr(vertexBuf, GxVBF_PCT);
 
     GxBufData(indexBuf, &this->m_indices.m_data[2 * this->m_readPos], sizeof(uint16_t) * indexCount, 0);
     g_theGxDevicePtr->PrimIndexPtr(indexBuf);

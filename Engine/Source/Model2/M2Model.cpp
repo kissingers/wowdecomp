@@ -6341,6 +6341,20 @@ void CM2Model::SetupLighting() {
     }
 }
 
+#ifdef WOWDECOMP_ARCH_64
+void CM2Model::SetupLightingReadOnly() {
+    C3Vector center = *reinterpret_cast<const C3Vector*>(&this->m_matrixF4.d0) * this->m_scene->m_viewInv;
+    CAaSphere sphere;
+    sphere.r = 0.0f;
+    sphere.c = center;
+
+    this->m_lighting.Initialize(this->m_scene, sphere);
+    this->m_scene->SelectLightsReadOnly(&this->m_lighting);
+    this->m_lighting.SetupSunlight();
+    this->m_lighting.CameraSpaceReadOnly();
+}
+#endif
+
 // VERIFY: 133dedff manual
 // OFFSET: 0x00831C30
 void CM2Model::SetBoneSequenceDeferred(uint16_t sequenceIndex, M2Data* data, uint16_t boneIndex, uint32_t time, float speed, M2SequenceFallback fallback, int32_t blend, int32_t primary, int32_t pickRandom) {
