@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <vector>
 #include "Engine/Source/Frame/CRenderBatch.h"
 #include "Engine/Source/Base/Coordinate.h"
 #include "Engine/Source/Frame/CSimpleRender.h"
@@ -38,29 +39,100 @@ static int32_t SortByTexture(const void* elem1, const void* elem2) {
     return 0;
 }
 
+#if defined(WOWDECOMP_ARCH_64)
+static inline bool MeshLess(const CSimpleBatchedMesh& mesh1, const CSimpleBatchedMesh& mesh2) {
+    if (mesh1.m_textureID != mesh2.m_textureID) {
+        return reinterpret_cast<uintptr_t>(mesh1.m_textureID) < reinterpret_cast<uintptr_t>(mesh2.m_textureID);
+    }
+
+    int32_t alphaMode1 = (mesh1.m_color && mesh1.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh1.m_alphaMode;
+    int32_t alphaMode2 = (mesh2.m_color && mesh2.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh2.m_alphaMode;
+
+    if (alphaMode1 != alphaMode2) {
+        return alphaMode1 < alphaMode2;
+    }
+
+    return reinterpret_cast<uintptr_t>(mesh1.m_shader) < reinterpret_cast<uintptr_t>(mesh2.m_shader);
+}
+
+static void StableSortMeshes(CSimpleBatchedMesh* data, size_t n) {
+    if (n <= 1) {
+        return;
+    }
+
+    constexpr size_t kRun = 16;
+
+    for (size_t base = 0; base < n; base += kRun) {
+        const size_t end = (base + kRun < n) ? (base + kRun) : n;
+
+        for (size_t i = base + 1; i < end; ++i) {
+            if (MeshLess(data[i], data[i - 1])) {
+                CSimpleBatchedMesh tmp = data[i];
+                size_t j = i;
+
+                do {
+                    data[j] = data[j - 1];
+                    --j;
+                } while (j > base && MeshLess(tmp, data[j - 1]));
+
+                data[j] = tmp;
+            }
+        }
+    }
+
+    if (n <= kRun) {
+        return;
+    }
+
+    static std::vector<CSimpleBatchedMesh> s_sortScratch;
+
+    if (s_sortScratch.size() < n) {
+        s_sortScratch.resize(n);
+    }
+
+    CSimpleBatchedMesh* src = data;
+    CSimpleBatchedMesh* dst = s_sortScratch.data();
+
+    for (size_t width = kRun; width < n; width *= 2) {
+        for (size_t left = 0; left < n; left += width * 2) {
+            const size_t mid = (left + width < n) ? (left + width) : n;
+            const size_t right = (left + width * 2 < n) ? (left + width * 2) : n;
+            size_t i = left;
+            size_t j = mid;
+            size_t k = left;
+
+            while (i < mid && j < right) {
+                if (MeshLess(src[j], src[i])) {
+                    dst[k++] = src[j++];
+                } else {
+                    dst[k++] = src[i++];
+                }
+            }
+
+            while (i < mid) {
+                dst[k++] = src[i++];
+            }
+
+            while (j < right) {
+                dst[k++] = src[j++];
+            }
+        }
+
+        std::swap(src, dst);
+    }
+
+    if (src != data) {
+        std::copy(src, src + n, data);
+    }
+}
+#endif
+
 // VERIFY: 2cc3a1bc auto
 // OFFSET: 0x00484450
 void CRenderBatch::Finish() {
     if (this->m_texturelist.Count() > 1) {
 #if defined(WOWDECOMP_ARCH_64)
-        std::stable_sort(
-            this->m_texturelist.Ptr(),
-            this->m_texturelist.Ptr() + this->m_texturelist.Count(),
-            [](const CSimpleBatchedMesh& mesh1, const CSimpleBatchedMesh& mesh2) {
-                if (mesh1.m_textureID != mesh2.m_textureID) {
-                    return reinterpret_cast<uintptr_t>(mesh1.m_textureID) < reinterpret_cast<uintptr_t>(mesh2.m_textureID);
-                }
-
-                int32_t alphaMode1 = (mesh1.m_color && mesh1.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh1.m_alphaMode;
-                int32_t alphaMode2 = (mesh2.m_color && mesh2.m_alphaMode < GxBlend_Alpha) ? GxBlend_Alpha : mesh2.m_alphaMode;
-
-                if (alphaMode1 != alphaMode2) {
-                    return alphaMode1 < alphaMode2;
-                }
-
-                return reinterpret_cast<uintptr_t>(mesh1.m_shader) < reinterpret_cast<uintptr_t>(mesh2.m_shader);
-            }
-        );
+        StableSortMeshes(this->m_texturelist.Ptr(), this->m_texturelist.Count());
 #else
         qsort(this->m_texturelist.Ptr(), this->m_texturelist.Count(), sizeof(CSimpleBatchedMesh), &SortByTexture);
 #endif
@@ -122,8 +194,7 @@ void CRenderBatch::Clear() {
     this->m_texturelist.SetCount(0);
 
     if (this->m_stringbatch) {
-        GxuFontDestroyBatch(this->m_stringbatch);
-        this->m_stringbatch = nullptr;
+        GxuFontClearBatch(this->m_stringbatch);
     }
 
     this->m_callbacks.Clear();
@@ -134,6 +205,11 @@ void CRenderBatch::Clear() {
 // OFFSET: [0x00486FC0, 0x00487160]
 CRenderBatch::~CRenderBatch() {
     this->Clear();
+
+    if (this->m_stringbatch) {
+        GxuFontDestroyBatch(this->m_stringbatch);
+        this->m_stringbatch = nullptr;
+    }
 }
 
 // VERIFY: d1a22f87 auto

@@ -3216,9 +3216,54 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
         CShaderEffect::SetAlphaRef(0.87843138f);
         CShaderEffect::SetDefaultShaders(0);
 
+        float lastAlphaRef = -1.0f;
+
         for (int32_t j = 0; j < group->m_batchListCount; j++) {
             SMOBatch& smoBatch = group->m_batchList[j];
             SMOMaterial& material = mapObj->m_materialList[smoBatch.m_texture];
+
+            if (material.m_blendMode != 1) {
+                uint32_t runStart = smoBatch.m_indexStart;
+                uint32_t runCount = smoBatch.m_indexCount;
+                uint32_t minV = smoBatch.m_vertexStart;
+                uint32_t maxV = smoBatch.m_vertexEnd;
+
+                for (int32_t k = j + 1; k < group->m_batchListCount; k++) {
+                    SMOBatch& nextBatch = group->m_batchList[k];
+
+                    if (mapObj->m_materialList[nextBatch.m_texture].m_blendMode == 1 || nextBatch.m_indexStart != runStart + runCount) {
+                        break;
+                    }
+
+                    runCount += nextBatch.m_indexCount;
+
+                    if (nextBatch.m_vertexStart < minV) {
+                        minV = nextBatch.m_vertexStart;
+                    }
+
+                    if (nextBatch.m_vertexEnd > maxV) {
+                        maxV = nextBatch.m_vertexEnd;
+                    }
+
+                    j = k;
+                }
+
+                if (lastAlphaRef != 0.0f) {
+                    constants[3] = 0.0f;
+                    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 2, constants, 1);
+                    lastAlphaRef = 0.0f;
+                }
+
+                CGxBatch batch;
+                batch.m_primType = GxPrim_Triangles;
+                batch.m_start = runStart;
+                batch.m_count = runCount;
+                batch.m_minIndex = minV;
+                batch.m_maxIndex = maxV;
+                g_theGxDevicePtr->Draw(&batch, 1);
+                continue;
+            }
+
             CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 0, nullptr);
 
             if (!gxTex) {
@@ -3226,8 +3271,13 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
             }
 
             g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);
-            constants[3] = material.m_blendMode == 1 ? 0.87843138f : 0.0f;
-            g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 2, constants, 1);
+
+            if (lastAlphaRef != 0.87843138f) {
+                constants[3] = 0.87843138f;
+                g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 2, constants, 1);
+                lastAlphaRef = 0.87843138f;
+            }
+
             CGxBatch batch;
             batch.m_primType = GxPrim_Triangles;
             batch.m_start = smoBatch.m_indexStart;

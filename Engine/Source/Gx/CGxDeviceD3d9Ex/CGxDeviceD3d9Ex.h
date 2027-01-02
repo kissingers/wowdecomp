@@ -246,6 +246,8 @@ class CGxDeviceD3d9Ex : public CGxDevice {
     /* 3B54 */ LPDIRECT3DSURFACE9 m_hwCursorBitmap;
     /* 3B58 */ LPDIRECT3DVERTEXDECLARATION9 m_d3dCurrentVertexDecl;
     /* 3B5C */ LPDIRECT3DINDEXBUFFER9 m_d3dCurrentIndexBuf;
+    LPDIRECT3DSURFACE9 m_d3dCurrentColorSurface;
+    LPDIRECT3DSURFACE9 m_d3dCurrentDepthSurface;
     /* 3B60 */ LPDIRECT3DVERTEXBUFFER9 m_d3dVertexStreamBuf [8];
     /* 3B80 */ uint32_t m_d3dVertexStreamOfs [8];
     /* 3BA0 */ uint32_t m_d3dVertexStreamStride [8];

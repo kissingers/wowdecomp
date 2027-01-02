@@ -10,6 +10,7 @@
 #include "Engine/Source/Services/Texture.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/Model2/M2Model.h"
+#include "Engine/Source/Model2/M2Scene.h"
 #include "WoW/Source/Object/ObjectClient/Object_C.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Ui/RaidInfo.h"
@@ -188,6 +189,16 @@ bool PlayerNameShowing(PLAYERNAMEDESC* desc) {
 // VERIFY: d71173c9 manual
 // OFFSET: 0x007E5580
 void PlayerNameUpdateLate() {
+    if (s_playerNameBatch && World::s_m2Scene) {
+        C44Matrix savedView;
+        GxXformView(savedView);
+        g_theGxDevicePtr->XformSetView(World::s_m2Scene->m_view);
+        g_theGxDevicePtr->XformPushAndSet(GxXform_World, C44Matrix());
+        GxuFontRenderBatch(s_playerNameBatch);
+        GxXformPop(GxXform_World);
+        g_theGxDevicePtr->XformSetView(savedView);
+    }
+
     for (PLAYERNAMEDESC* desc = s_playerNames.Head(); desc; desc = s_playerNames.Next(desc)) {
         if (desc->m_renderFrame == s_lastRenderFrame || (desc->m_flags & 4)) {
             continue;
@@ -391,7 +402,6 @@ void PLAYERNAMEDESC::Render(CGObject_C* object) {
             GxuFontAddToBatch(s_playerNameBatch, this->m_string);
             position.z = this->m_zOffset + position.z;
             GxuFontSetStringPosition(this->m_string, position);
-            GxuFontRenderBatch(s_playerNameBatch);
         }
     } else if (this->m_string) {
         GxuFontDestroyString(this->m_string);

@@ -524,6 +524,21 @@ void CLayoutFrame::AddToResizeList() {
         return;
     }
 
+    bool hasPendingDependent = false;
+
+    for (CLayoutFrame::FRAMENODE* node = this->m_resizeList.Head(); node; node = this->m_resizeList.Next(node)) {
+        if (s_resizePendingList.IsLinked(node->m_frame)) {
+            hasPendingDependent = true;
+            break;
+        }
+    }
+
+    if (!hasPendingDependent) {
+        s_resizePendingList.LinkToTail(this);
+        this->m_layoutFlags = (this->m_layoutFlags & ~0xFFu) | 6;
+        return;
+    }
+
     CLayoutFrame* dependent = nullptr;
 
     for (CLayoutFrame* frame = s_resizePendingList.Head(); frame; frame = s_resizePendingList.Next(frame)) {

@@ -715,10 +715,7 @@ void CFrameStrata::CheckOcclusion() {
 // VERIFY: 2b665fc9 manual
 // OFFSET: 0x00494EE0
 int32_t CFrameStrata::BuildBatches(int32_t noMouseCapture) {
-    if (this->m_levelsDirty) {
-        this->CheckOcclusion();
-        this->m_levelsDirty = 0;
-    }
+    this->m_levelsDirty = 0;
 
     if (!this->m_batchDirty) {
         return this->m_batchDirty;
@@ -1019,7 +1016,7 @@ void CSimpleTop::NotifyFrameMovedOrResized(CSimpleFrame* frame) {
     this->m_strata[frame->m_strata]->m_levelsDirty = 1;
 
     if (this->m_moveResizeFrame) {
-        this->RaiseFrame(this->m_moveResizeFrame, 0);
+        this->RaiseFrame(this->m_moveResizeFrame, 1);
     }
 
     this->m_checkFocus = 1;

@@ -28,6 +28,8 @@ CGxBuf* BATCHEDRENDERFONTDESC::s_indexBuf;
 
 // STATIC: 0x00C7D2E4
 uint8_t BATCHEDRENDERFONTDESC::s_billboarded;
+static C44Matrix s_billboardView;
+static C44Matrix s_billboardViewInv;
 
 // VERIFY: 9faecdeb manual
 // OFFSET: 0x006C2C40
@@ -190,10 +192,8 @@ void TEXTLINETEXTURE::WriteGeometry(CGxVertexPCT* buf, const CImVector& fontColo
     C44Matrix billboard;
 
     if (BATCHEDRENDERFONTDESC::s_billboarded) {
-        C44Matrix view;
-        GxXformView(view);
-        billboard.Translate(viewTranslation * view);
-        billboard *= view.Inverse();
+        billboard.Translate(viewTranslation * s_billboardView);
+        billboard *= s_billboardViewInv;
     }
 
     const VERT* vert = &this->m_verts.m_data[vertIndex];
@@ -282,7 +282,7 @@ CGxVertexPCT* BATCHEDRENDERFONTDESC::UnlockVertexPtrAndRender(CGxBuf*& buf, int3
         GxDraw(&batch, 1);
     }
 
-    return reinterpret_cast<CGxVertexPCT*>(GxBufLock(buf));
+    return nullptr;
 }
 
 // VERIFY: 7e6d9f88 manual
@@ -300,14 +300,27 @@ void BATCHEDRENDERFONTDESC::RenderBatch() {
         this->m_face->m_textureCache[i].UpdateDirty();
     }
 
-    CGxBuf* buf = GxBufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), 2048);
-    CGxVertexPCT* verts = reinterpret_cast<CGxVertexPCT*>(GxBufLock(buf));
-    int32_t space = 2048;
+    CGxBuf* buf = nullptr;
+    CGxVertexPCT* verts = nullptr;
+    int32_t batchCap = 0;
+    int32_t space = 0;
 
     for (int32_t texturePage = 0; texturePage < 8; texturePage++) {
         CTexture* texture = this->m_face->m_textureCache[texturePage].m_texture;
 
         if (!texture) {
+            continue;
+        }
+
+        int32_t remaining = 0;
+
+        for (CGxString* string = this->m_strings.Head(); string; string = this->m_strings.Next(string)) {
+            if (string->m_textLines[texturePage]) {
+                remaining += string->CalculateVertsNeeded(texturePage);
+            }
+        }
+
+        if (!remaining) {
             continue;
         }
 
@@ -328,29 +341,33 @@ void BATCHEDRENDERFONTDESC::RenderBatch() {
             int32_t vertIndex = 0;
 
             while (vertsNeeded) {
+                if (!verts) {
+                    batchCap = remaining < 2048 ? remaining : 2048;
+                    space = batchCap;
+                    buf = GxBufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), batchCap);
+                    verts = reinterpret_cast<CGxVertexPCT*>(GxBufLock(buf));
+                }
+
                 int32_t count = space < vertsNeeded ? space : vertsNeeded;
 
                 string->WriteGeometry(verts, texturePage, vertIndex, count);
 
                 vertsNeeded -= count;
+                remaining -= count;
                 vertIndex += count;
                 space -= count;
                 verts += count;
 
                 if (!space) {
-                    verts = BATCHEDRENDERFONTDESC::UnlockVertexPtrAndRender(buf, 2048);
-                    space = 2048;
+                    verts = BATCHEDRENDERFONTDESC::UnlockVertexPtrAndRender(buf, batchCap);
                 }
             }
         }
 
-        if (space != 2048) {
-            verts = BATCHEDRENDERFONTDESC::UnlockVertexPtrAndRender(buf, 2048 - space);
-            space = 2048;
+        if (verts && space != batchCap) {
+            verts = BATCHEDRENDERFONTDESC::UnlockVertexPtrAndRender(buf, batchCap - space);
         }
     }
-
-    GxBufUnlock(buf, 0);
 }
 
 // VERIFY: cb7c9536 manual
@@ -524,7 +541,7 @@ CHARCODEDESC* TEXTURECACHEROW::CreateNewDesc(GLYPHBITMAPDATA* data, uint32_t row
 // VERIFY: 1d5b1e44 manual
 // OFFSET: 0x006C53A0
 void CGxStringBatch::RenderBatch() {
-    if (g_fontStatsEnabled) {
+    if (g_fontStatsEnabled || !this->m_fontBatch.m_fulllist.Head()) {
         return;
     }
 
@@ -544,6 +561,8 @@ void CGxStringBatch::RenderBatch() {
 
     if (this->m_flags & 1) {
         BATCHEDRENDERFONTDESC::s_billboarded = 1;
+        s_billboardView = view;
+        s_billboardViewInv = view.Inverse();
         GxRsSet(GxRs_DepthTest, 1);
         GxRsSet(GxRs_DepthWrite, 1);
         GxRsSet(GxRs_AlphaRef, 1);
