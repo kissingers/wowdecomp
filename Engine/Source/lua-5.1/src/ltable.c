@@ -120,8 +120,9 @@ static const Node dummynode_ = {
 // VERIFY: 494a25a9 auto
 // OFFSET: 0x0085BC70
 static Node *hashnum (const Table *t, lua_Number n) {
+  if (luai_numeq(n, 0))  /* avoid problems with -0 */
+    return gnode(t, 0);
 #if defined(WOWDECOMP_ARCH_64)
-  n += 1;  /* normalize number (avoid -0) */
   uint64_t bits;
   memcpy(&bits, &n, sizeof(bits));
   unsigned int sum = static_cast<unsigned int>(bits) + static_cast<unsigned int>(bits >> 32);
@@ -129,8 +130,6 @@ static Node *hashnum (const Table *t, lua_Number n) {
 #else
   unsigned int a[numints];
   int i;
-  n += 1;  /* normalize number (avoid -0) */
-  lua_assert(sizeof(a) <= sizeof(n));
   memcpy(a, &n, sizeof(a));
   for (i = 1; i < numints; i++) a[0] += a[i];
   return hashmod(t, a[0]);
