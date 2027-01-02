@@ -386,8 +386,28 @@ static void ConvertTextureComboEntry(TextureComboList* list, int32_t adjust, uin
 // OFFSET: 0x008360A0
 int32_t CM2Shared::SetIndices() {
     if (!this->m_indexPool) {
-        this->m_indexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Dynamic, sizeof(uint16_t) * this->m_instances * this->m_skinData->m_indices.m_count, GxPoolHintBit_Unk1, this->m_fileNameWithoutPath);
-        this->m_indexBuf = g_theGxDevicePtr->BufCreate(this->m_indexPool, sizeof(uint16_t), this->m_instances * this->m_skinData->m_indices.m_count, 0);
+        uint64_t indexCount = 0;
+
+        for (uint32_t i = 0; i < this->m_skinData->m_skinSections.m_count; i++) {
+            const M2SkinSection& section = this->m_skinData->m_skinSections[i];
+            uint32_t start = section.m_indexStart;
+
+            if (start > this->m_skinData->m_indices.m_count || section.m_indexCount > this->m_skinData->m_indices.m_count - start) {
+                return 0;
+            }
+
+            indexCount += section.m_indexCount;
+        }
+
+        const uint32_t maxIndexCount = UINT32_MAX / sizeof(uint16_t);
+
+        if (!indexCount || !this->m_instances || indexCount > maxIndexCount / this->m_instances) {
+            return 0;
+        }
+
+        uint32_t packedCount = static_cast<uint32_t>(indexCount * this->m_instances);
+        this->m_indexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Dynamic, sizeof(uint16_t) * packedCount, GxPoolHintBit_Unk1, this->m_fileNameWithoutPath);
+        this->m_indexBuf = g_theGxDevicePtr->BufCreate(this->m_indexPool, sizeof(uint16_t), packedCount, 0);
 
         if (!this->m_indexPool || !this->m_indexBuf) {
             return 0;
@@ -794,7 +814,7 @@ CShaderEffect* CM2Shared::GetEffect(M2Batch* batch) {
                 alphaOp = static_cast<EGxTexOp>(3);
                 break;
             default:
-                break;
+                return this->GetEffect(batch->m_textureCount, 0x11, batch->m_textureCoordComboIndex);
         }
 
         char effectName[256];

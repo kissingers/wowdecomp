@@ -730,6 +730,8 @@ int32_t TextureLoadBlpMips(char* fileName, char* extension, int32_t flags, MipBi
                 format = GxTex_Argb4444;
                 pixels = PIXEL_ARGB4444;
             }
+        } else if (static_cast<uint32_t>(pixels) >= NUM_PIXEL_FORMATS) {
+            pixels = PIXEL_ARGB8888;
         }
     }
 
@@ -1395,7 +1397,7 @@ CGxTex* TextureGetGxTex(CTexture* texture, int32_t wait, CStatus* status) {
     }
 
     if (!texture->m_gxTex) {
-        if (wait != 1 && (wait != 2 || texture->m_asyncObject->m_char24)) {
+        if (!texture->m_asyncObject || (wait != 1 && (wait != 2 || texture->m_asyncObject->m_char24))) {
             return nullptr;
         }
 

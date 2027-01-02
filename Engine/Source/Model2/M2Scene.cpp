@@ -317,7 +317,13 @@ uint32_t CM2Scene::SphereTestModels(const C3Vector& start, const C3Vector& dir, 
         }
 
         M2Data* data = model->m_shared->m_data;
-        const M2Bounds* bounds = model->m_hitTestMode == 3 ? &data->m_collisionBounds : &data->m_sequences[model->m_bones->m_sequence.m_sequenceIndex].m_bounds;
+        uint32_t sequence = model->m_bones->m_sequence.m_sequenceIndex;
+
+        if (model->m_hitTestMode != 3 && sequence >= data->m_sequences.m_count) {
+            continue;
+        }
+
+        const M2Bounds* bounds = model->m_hitTestMode == 3 ? &data->m_collisionBounds : &data->m_sequences[sequence].m_bounds;
 
         if (fabsf(bounds->m_radius) < 0.00000023841858f) {
             continue;
@@ -674,8 +680,12 @@ M2HitRec* CM2Scene::HitTestGeometry(const CM2Model* model, uint32_t pass, const 
             alpha *= model->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
-            alpha *= model->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
+        if (batch->m_textureCount && model->m_textureWeights && batch->m_textureWeightComboIndex < data->m_textureWeightCombos.m_count) {
+            uint16_t opacityIndex = data->m_textureWeightCombos[batch->m_textureWeightComboIndex];
+
+            if (opacityIndex < data->m_textureWeights.m_count) {
+                alpha *= model->m_textureWeights[opacityIndex].m_currentValue;
+            }
         }
 
         if (alpha <= 0.0f) {
@@ -2104,8 +2114,12 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
                 alpha *= model->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
             }
 
-            if (batch->m_textureCount) {
-                alpha *= model->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
+            if (batch->m_textureCount && model->m_textureWeights && batch->m_textureWeightComboIndex < data->m_textureWeightCombos.m_count) {
+                uint16_t opacityIndex = data->m_textureWeightCombos[batch->m_textureWeightComboIndex];
+
+                if (opacityIndex < data->m_textureWeights.m_count) {
+                    alpha *= model->m_textureWeights[opacityIndex].m_currentValue;
+                }
             }
 
             if (alpha < 0.000099999997f) {
