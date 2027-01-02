@@ -861,16 +861,81 @@ bool CombatLogEntry::MatchesFilter() {
     return false;
 }
 
+#if defined(WOWDECOMP_ARCH_64)
+static uint32_t s_cleuCacheGen = 0;
+static int32_t s_cleuEventRefs[2] = { LUA_NOREF, LUA_NOREF };
+static int32_t s_cleuSubEventRefs[50] = {};
+static int32_t s_cleuMissRefs[12] = {};
+static int32_t s_cleuBuffRef = LUA_NOREF;
+static int32_t s_cleuDebuffRef = LUA_NOREF;
+
+static void EnsureCleuStringCache(lua_State* L) {
+    const uint32_t gen = FrameScript_GetContextGeneration();
+    if (s_cleuCacheGen == gen && s_cleuEventRefs[0] != LUA_NOREF) {
+        return;
+    }
+
+    lua_pushstring(L, g_scriptEvents[566]);
+    s_cleuEventRefs[0] = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pushstring(L, g_scriptEvents[567]);
+    s_cleuEventRefs[1] = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    for (uint32_t i = 0; i < 50; i++) {
+        lua_pushstring(L, s_combatLogEventNames[i]);
+        s_cleuSubEventRefs[i] = luaL_ref(L, LUA_REGISTRYINDEX);
+    }
+
+    for (uint32_t i = 0; i < 12; i++) {
+        lua_pushstring(L, g_spellMissStrings[i]);
+        s_cleuMissRefs[i] = luaL_ref(L, LUA_REGISTRYINDEX);
+    }
+
+    lua_pushliteral(L, "BUFF");
+    s_cleuBuffRef = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pushliteral(L, "DEBUFF");
+    s_cleuDebuffRef = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    s_cleuCacheGen = gen;
+}
+#endif
+
 // VERIFY: c77149c7 manual
 // OFFSET: 0x0074F910
 void SendCombatLogEvents() {
     char text[4096];
     bool logging = CGChat::IsChatLogging(1) != 0;
     lua_State* L = FrameScript_GetContext();
+#if defined(WOWDECOMP_ARCH_64)
+    EnsureCleuStringCache(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, s_cleuEventRefs[0]);
+#else
     lua_pushstring(L, g_scriptEvents[566]);
+#endif
     CombatLogEntry* entry = s_pendingEntries;
 
     while (true) {
+#if defined(WOWDECOMP_ARCH_64)
+        const int32_t hasFiltered = FrameScript_HasEventListeners(SCRIPT_EVENT_COMBAT_LOG_EVENT);
+        int32_t hasUnfiltered = FrameScript_HasEventListeners(SCRIPT_EVENT_COMBAT_LOG_EVENT_UNFILTERED);
+
+        if (hasFiltered || hasUnfiltered) {
+            int32_t count = entry->PushEvent(L);
+
+            if (hasFiltered && s_pendingEntries->MatchesFilter()) {
+                FrameScript_SignalEvent(SCRIPT_EVENT_COMBAT_LOG_EVENT, L, count + 1);
+                hasUnfiltered = FrameScript_HasEventListeners(SCRIPT_EVENT_COMBAT_LOG_EVENT_UNFILTERED);
+            }
+
+            if (!hasUnfiltered) {
+                lua_settop(L, -1 - count);
+            } else {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, s_cleuEventRefs[1]);
+                lua_insert(L, -count - 1);
+                FrameScript_SignalEvent(SCRIPT_EVENT_COMBAT_LOG_EVENT_UNFILTERED, L, count + 1);
+                lua_settop(L, -count - 2);
+            }
+        }
+#else
         int32_t count = entry->PushEvent(L);
 
         if (s_pendingEntries->MatchesFilter()) {
@@ -885,6 +950,7 @@ void SendCombatLogEvents() {
             FrameScript_SignalEvent(SCRIPT_EVENT_COMBAT_LOG_EVENT_UNFILTERED, L, count + 1);
             lua_settop(L, -count - 2);
         }
+#endif
 
         if (logging) {
             s_pendingEntries->PackEvent(text, sizeof(text));
@@ -1244,8 +1310,18 @@ int32_t CombatLogEntry::PushEvent(lua_State* L) {
     double timestamp = (this->m_timestamp - s_startTimeMs) * 0.001 + static_cast<int32_t>(s_startTime);
     lua_checkstack(L, 8);
     lua_pushnumber(L, timestamp);
+#if defined(WOWDECOMP_ARCH_64)
+    EnsureCleuStringCache(L);
+    if (static_cast<uint32_t>(this->m_event) < 50) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_cleuSubEventRefs[this->m_event]);
+    } else {
+        lua_pushstring(L, s_combatLogEventNames[this->m_event]);
+    }
+    lua_pushlstring(L, GUIDToHexString(this->m_sourceGuid, guid), 18);
+#else
     lua_pushstring(L, s_combatLogEventNames[this->m_event]);
     lua_pushstring(L, GUIDToHexString(this->m_sourceGuid, guid));
+#endif
 
     if (!this->m_sourceName) {
         lua_pushnil(L);
@@ -1259,7 +1335,11 @@ int32_t CombatLogEntry::PushEvent(lua_State* L) {
     }
 
     lua_pushinteger(L, this->m_sourceFlags);
+#if defined(WOWDECOMP_ARCH_64)
+    lua_pushlstring(L, GUIDToHexString(this->m_destGuid, guid), 18);
+#else
     lua_pushstring(L, GUIDToHexString(this->m_destGuid, guid));
+#endif
 
     if (!this->m_destName) {
         lua_pushnil(L);
@@ -1306,7 +1386,11 @@ int32_t CombatLogEntry::PushEvent(lua_State* L) {
     if (this->m_infoFlags & 0x4) {
         lua_checkstack(L, 1);
         uint32_t missType = static_cast<uint32_t>(this->m_info.m_values[0]);
+#if defined(WOWDECOMP_ARCH_64)
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s_cleuMissRefs[missType < 12 ? missType : 0]);
+#else
         lua_pushstring(L, missType < (sizeof(g_spellMissStrings) / sizeof(g_spellMissStrings[0])) ? g_spellMissStrings[missType] : g_spellMissStrings[0]);
+#endif
         count++;
     }
 
@@ -1447,7 +1531,11 @@ int32_t CombatLogEntry::PushEvent(lua_State* L) {
 
     if (this->m_infoFlags & 0x400) {
         lua_checkstack(L, 1);
+#if defined(WOWDECOMP_ARCH_64)
+        lua_rawgeti(L, LUA_REGISTRYINDEX, static_cast<uint8_t>(this->m_info.m_values[1]) ? s_cleuDebuffRef : s_cleuBuffRef);
+#else
         lua_pushstring(L, static_cast<uint8_t>(this->m_info.m_values[1]) ? "DEBUFF" : "BUFF");
+#endif
         count++;
     }
 

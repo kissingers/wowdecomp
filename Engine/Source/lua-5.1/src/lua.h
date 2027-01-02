@@ -313,6 +313,24 @@ LUA_API void lua_setallocf (lua_State *L, lua_Alloc f, void *ud);
 #define lua_Chunkreader		lua_Reader
 #define lua_Chunkwriter		lua_Writer
 
+#if defined(WOWDECOMP_ARCH_64)
+typedef struct lua_GlobalKeySlot {
+  void *str;
+  unsigned int slotIdx;
+} lua_GlobalKeySlot;
+
+LUA_API void (lua_framescript_initkey) (lua_State *L, int idx, lua_GlobalKeySlot *slot);
+LUA_API void (lua_framescript_pushglobals) (lua_State *L, lua_GlobalKeySlot *thisKey, int objectRef,
+                                            lua_GlobalKeySlot *eventKey, int hasEvent,
+                                            lua_GlobalKeySlot *argKeys, int maxCachedArgs,
+                                            int argBase, int argCount);
+LUA_API void (lua_framescript_popglobals) (lua_State *L, lua_GlobalKeySlot *thisKey, int hasObject,
+                                           lua_GlobalKeySlot *eventKey, int hasEvent,
+                                           lua_GlobalKeySlot *argKeys, int maxCachedArgs,
+                                           int cachedArgNum);
+LUA_API void (lua_framescript_pushrange) (lua_State *L, int startIdx, int count);
+#endif
+
 
 
 /*

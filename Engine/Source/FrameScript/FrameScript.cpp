@@ -60,9 +60,14 @@ int32_t s_errorHandlerFunc = -1;
 static int32_t s_recursiveTableHash = -1;
 
 #if defined(WOWDECOMP_ARCH_64)
+static constexpr int32_t kMaxCachedArgKeys = 24;
 static int32_t s_thisKeyRef = -1;
 static int32_t s_eventKeyRef = -1;
-static int32_t s_argKeyRefs[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static int32_t s_argKeyRefs[kMaxCachedArgKeys] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static lua_GlobalKeySlot s_thisKey = {};
+static lua_GlobalKeySlot s_eventKey = {};
+static lua_GlobalKeySlot s_argKeys[kMaxCachedArgKeys] = {};
+static uint32_t s_contextGeneration = 0;
 #endif
 
 // STATIC: 0x00AF577C
@@ -1152,19 +1157,28 @@ int32_t FrameScript_Initialize(int32_t profile) {
     s_recursiveTableHash = luaL_ref(s_context, LUA_REGISTRYINDEX);
 
 #if defined(WOWDECOMP_ARCH_64)
+    s_contextGeneration++;
+
     lua_pushliteral(s_context, "this");
+    lua_framescript_initkey(s_context, -1, &s_thisKey);
     s_thisKeyRef = luaL_ref(s_context, LUA_REGISTRYINDEX);
+
     lua_pushliteral(s_context, "event");
+    lua_framescript_initkey(s_context, -1, &s_eventKey);
     s_eventKeyRef = luaL_ref(s_context, LUA_REGISTRYINDEX);
-    for (int32_t i = 0; i < 16; i++) {
+
+    for (int32_t i = 0; i < kMaxCachedArgKeys; i++) {
         char argBuf[8];
         SStrPrintf(argBuf, sizeof(argBuf), "arg%d", i + 1);
         lua_pushstring(s_context, argBuf);
+        lua_framescript_initkey(s_context, -1, &s_argKeys[i]);
         s_argKeyRefs[i] = luaL_ref(s_context, LUA_REGISTRYINDEX);
     }
-#endif
 
+    lua_gc(s_context, LUA_GCSETPAUSE, 160);
+#else
     lua_gc(s_context, LUA_GCSETPAUSE, 110);
+#endif
 
     luaopen_base(s_context);
     lua_pop(s_context, 2);
@@ -1315,48 +1329,22 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
 #if defined(WOWDECOMP_ARCH_64)
     lua_checkstack(L, argCount + 4);
 
-    if (object) {
-        lua_rawgeti(L, LUA_REGISTRYINDEX, s_thisKeyRef);
-        lua_pushvalue(L, -1);
-        lua_rawget(L, LUA_GLOBALSINDEX);
-        lua_insert(L, -2);
-
-        if (!object->m_luaRegistered) {
-            object->RegisterScriptObject(nullptr);
-        }
-
-        lua_rawgeti(L, LUA_REGISTRYINDEX, object->m_luaObjectRef);
-        lua_settable(L, LUA_GLOBALSINDEX);
+    if (object && !object->m_luaRegistered) {
+        object->RegisterScriptObject(nullptr);
     }
 
-    if (event) {
-        lua_rawgeti(L, LUA_REGISTRYINDEX, s_eventKeyRef);
-        lua_pushvalue(L, -1);
+    const int32_t hasEvent = (event != nullptr && argCount > 0) ? 1 : 0;
+    const int32_t argNum = argCount > hasEvent ? (argCount - hasEvent) : 0;
+    const int32_t cachedArgNum = argNum <= kMaxCachedArgKeys ? argNum : kMaxCachedArgKeys;
+
+    lua_framescript_pushglobals(L, &s_thisKey, object ? object->m_luaObjectRef : 0, &s_eventKey, hasEvent, s_argKeys, kMaxCachedArgKeys, argBase, argCount);
+
+    for (int32_t arg = kMaxCachedArgKeys + 1; arg <= argNum; arg++) {
+        SStrPrintf(&s_argName[3], 3, "%d", arg);
+        lua_pushstring(L, s_argName);
         lua_rawget(L, LUA_GLOBALSINDEX);
-        lua_insert(L, -2);
-        lua_pushvalue(L, argBase);
-        lua_settable(L, LUA_GLOBALSINDEX);
-    }
-
-    int32_t argNum = 0;
-
-    for (int32_t i = event != nullptr; i < argCount; i++) {
-        argNum++;
-
-        if (argNum <= 16) {
-            lua_rawgeti(L, LUA_REGISTRYINDEX, s_argKeyRefs[argNum - 1]);
-            lua_pushvalue(L, -1);
-            lua_rawget(L, LUA_GLOBALSINDEX);
-            lua_insert(L, -2);
-            lua_pushvalue(L, i + argBase);
-            lua_settable(L, LUA_GLOBALSINDEX);
-        } else {
-            SStrPrintf(&s_argName[3], 3, "%d", argNum);
-            lua_pushstring(L, s_argName);
-            lua_rawget(L, LUA_GLOBALSINDEX);
-            lua_pushvalue(L, i + argBase);
-            lua_setglobal(L, s_argName);
-        }
+        lua_pushvalue(L, (hasEvent ? arg : arg - 1) + argBase);
+        lua_setglobal(L, s_argName);
     }
 #else
     lua_checkstack(L, argCount + 2);
@@ -1434,9 +1422,13 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
         callArgs = argCount + 1;
     }
 
+#if defined(WOWDECOMP_ARCH_64)
+    lua_framescript_pushrange(L, argBase, argCount);
+#else
     for (int32_t i = 0; i < argCount; i++) {
         lua_pushvalue(L, i + argBase);
     }
+#endif
 
     if (lua_pcall(L, callArgs, 0, -2 - callArgs)) {
         lua_pop(L, 1);
@@ -1451,28 +1443,12 @@ void FrameScript_Execute(int32_t function, FrameScript_Object* object, int32_t a
     lua_taintexpected = 0;
 
 #if defined(WOWDECOMP_ARCH_64)
-    for (int32_t i = argNum; i > 0; i--) {
-        if (i <= 16) {
-            lua_rawgeti(L, LUA_REGISTRYINDEX, s_argKeyRefs[i - 1]);
-            lua_insert(L, -2);
-            lua_settable(L, LUA_GLOBALSINDEX);
-        } else {
-            SStrPrintf(&s_argName[3], 3, "%d", i);
-            lua_setglobal(L, s_argName);
-        }
+    for (int32_t i = argNum; i > kMaxCachedArgKeys; i--) {
+        SStrPrintf(&s_argName[3], 3, "%d", i);
+        lua_setglobal(L, s_argName);
     }
 
-    if (event) {
-        lua_rawgeti(L, LUA_REGISTRYINDEX, s_eventKeyRef);
-        lua_insert(L, -2);
-        lua_settable(L, LUA_GLOBALSINDEX);
-    }
-
-    if (object) {
-        lua_rawgeti(L, LUA_REGISTRYINDEX, s_thisKeyRef);
-        lua_insert(L, -2);
-        lua_settable(L, LUA_GLOBALSINDEX);
-    }
+    lua_framescript_popglobals(L, &s_thisKey, object != nullptr, &s_eventKey, hasEvent, s_argKeys, kMaxCachedArgKeys, cachedArgNum);
 #else
     for (int32_t i = argNum; i > 0; i--) {
         if (i >= 10) {
@@ -1591,7 +1567,32 @@ void FrameScript_Destroy() {
     s_mempool = nullptr;
     s_scriptEventsHash.Clear();
     s_scriptEvents.Clear();
+#if defined(WOWDECOMP_ARCH_64)
+    s_thisKey = {};
+    s_eventKey = {};
+    memset(s_argKeys, 0, sizeof(s_argKeys));
+    s_thisKeyRef = -1;
+    s_eventKeyRef = -1;
+    for (int32_t i = 0; i < kMaxCachedArgKeys; i++) {
+        s_argKeyRefs[i] = -1;
+    }
+#endif
 }
+
+#if defined(WOWDECOMP_ARCH_64)
+uint32_t FrameScript_GetContextGeneration() {
+    return s_contextGeneration;
+}
+
+int32_t FrameScript_HasEventListeners(uint32_t index) {
+    if (index >= s_scriptEvents.Count()) {
+        return 0;
+    }
+
+    FrameScript_EventObject* event = s_scriptEvents[index];
+    return (event && event->m_listeners.Head()) ? 1 : 0;
+}
+#endif
 
 // VERIFY: 8009da99 manual
 // OFFSET: 0x0081AA00
@@ -1627,9 +1628,13 @@ void FrameScript_SignalEvent(uint32_t index, lua_State* L, int32_t argCount) {
             FrameScript_Object::ScriptIx& script = node->m_listener->m_onEvent;
 
             if (script.m_luaRef) {
+#if defined(WOWDECOMP_ARCH_64)
+                lua_framescript_pushrange(L, lua_gettop(L) - argCount + 1, argCount);
+#else
                 for (int32_t i = argCount; i > 0; i--) {
                     lua_pushvalue(L, -argCount);
                 }
+#endif
 
                 FrameScript_Execute(script.m_luaRef, node->m_listener, argCount, script.m_tainted, event);
             }

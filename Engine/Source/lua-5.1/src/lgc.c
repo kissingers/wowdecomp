@@ -911,6 +911,16 @@ void luaC_barrierback (lua_State *L, Table *t) {
 }
 
 
+#if defined(WOWDECOMP_ARCH_64)
+void luaC_markwhite (lua_State *L, GCObject *o) {
+  global_State *g = G(L);
+  lua_assert(iswhite(o) && !isdead(g, o));
+  lua_assert(g->gcstate == GCSpropagate);
+  reallymarkobject(g, o);
+}
+#endif
+
+
 // VERIFY: 9b0e295d auto
 // OFFSET: 0x0085BAB0
 void luaC_link (lua_State *L, GCObject *o, lu_byte tt) {
